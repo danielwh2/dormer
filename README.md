@@ -57,7 +57,7 @@ flowchart LR
 
 | Domain | What you get |
 | --- | --- |
-| **Background Browser (`preview_*`)** | Windowless or cloaked display-backed tabs (`alpha = 0`, out of Cmd+Tab), real `isTrusted` clicks/keys/scroll without touching your cursor, parallel multi-tab multiplexing, Shadow DOM and iframe piercing, Set-of-Mark screenshots, downloads, cookie read/write, asset blocking, persistent UUID profiles, and `preview_handoff` for login/2FA. |
+| **Background Browser (`preview_*`)** | Windowless or cloaked display-backed tabs (`alpha = 0`, out of Cmd+Tab), real `isTrusted` clicks/keys/scroll/uploads without touching your cursor, parallel multi-tab multiplexing, Shadow DOM and iframe piercing, Set-of-Mark screenshots, downloads, asset blocking, cookie inspection, and persistent UUID profiles with `preview_handoff` for login/2FA. |
 | **Local App Hosting (`kit://app/`)** | Pinned `O_NOFOLLOW` root descriptor, RFC 9110 `206` byte-range video streaming, and bidirectional JS/native IPC for embedding web UIs inside native shells. |
 | **Hardware Media (`media_*`, `film_frames`, `image_thumbnails`)** | Video and image probing, 1 to 24 frame timestamp-labelled contact sheets, hardware H.264/HEVC MP4 transcoding, and orientation-aware batch JPEG thumbnails. |
 
@@ -146,6 +146,9 @@ make bench
 ## Honest limits
 
 - macOS 14+ Apple Silicon only, and background WebKit still requires a logged-in GUI session.
+- Cookie writes (`preview_set_cookies`) are scoped to `bnk_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
+- Clicks, double-clicks, key presses, wheel scrolls, and file uploads dispatch native OS responder events (`isTrusted === true`); `hover` (unless `native: true`), `right_click`, `type`, and `select_option` default to DOM events.
+- Background focus/visibility tests sample across actions rather than intercepting every WindowServer frame, so sub-millisecond transient flashes cannot be mathematically ruled out.
 - Snapshots read DOM and ARIA (including open Shadow DOM and same-origin iframes), not the OS accessibility tree or cross-origin iframes.
 - Standalone sessions register an undocumented WebKit drawing preference (`WebKitDebugAcceleratedDrawingEnabled=false`) for lower GPU RAM; pass `BNK_SYSTEM_DRAWING=1` for system defaults.
 - Direct C ABI and Node-API calls run synchronously on the main thread; use `Session` or `bin/bnk mcp` for non-blocking parallel work.
