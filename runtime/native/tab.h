@@ -1,0 +1,45 @@
+#pragma once
+#import "host.h"
+#import <WebKit/WebKit.h>
+
+extern id<WKURLSchemeHandler> Assets(NSString *path);
+
+@interface BNKTab : NSObject <WKScriptMessageHandler>
+@property(strong) WKWebView *web;
+@property(strong) NSWindow *window;
+@property(strong) NSString *key;
+@property(strong) NSURL *origin;
+@property BOOL local;
+@property(strong) NSMutableArray *console, *messages, *network;
+@property(strong) WKNavigation *pending;
+@property BOOL persistent, offscreen, handoff, popups;
+@property(strong) NSMutableArray *events;
+@property(copy) Reply navigation, uploadReply;
+@property(strong) NSURL *upload;
+@property(copy) NSString *uploadRoot, *downloadDirectory;
+@property(strong) NSMutableDictionary *downloads;
+@property(strong) NSMutableArray *uploads;
+- (Object)status;
+- (void)dispose;
+- (void)event:(NSString *)type data:(Object)data;
+@end
+@interface BNKTab (Network) <WKNavigationDelegate>
+- (void)cookies:(id)values done:(Reply)done;
+- (void)navigate:(NSString *)name url:(NSURL *)url timeout:(double)timeout done:(Reply)done;
+@end
+@interface BNKTab (Files) <WKUIDelegate,WKDownloadDelegate>
+- (void)cancelTransfers;
+- (void)acceptDownload:(WKDownload *)download;
+- (Object)prepareUpload:(NSString *)name;
+@end
+BOOL Local(NSURL *url);
+BOOL Permitted(NSURL *url, NSURL *origin, BOOL local);
+void Append(NSMutableArray *list, id value);
+Reply Deadline(double seconds, Reply done);
+void BNKCancelTransfers(BNKTab *tab);
+void Present(BNKTab *tab, BOOL offscreen);
+Object Handoff(BNKTab *tab, BOOL show);
+void PageScript(BNKTab *tab, NSString *body, Object args, BOOL isolated, Reply done);
+void Perceive(BNKTab *tab, NSString *name, Object args, NSString *script, Reply done);
+void Input(BNKTab *tab, Object args, NSString *script, Reply done);
+void Popup(BNKTab *tab, NSURL *url);

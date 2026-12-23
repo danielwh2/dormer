@@ -1,0 +1,24 @@
+namespace media
+
+pub fn tools() -> Vec<contract.Tool> {
+    [
+        contract.Tool { name: "media_probe", description: "Inspect local video or still image dimensions and metadata.", required: ["path"], optional: [] },
+        contract.Tool { name: "film_frames", description: "Extract one PNG or a labelled contact sheet. Select seconds, constant-rate frames or an evenly spaced count (default 12).", required: ["path"], optional: ["seconds", "frames", "count", "columns", "maxSize", "output"] },
+        contract.Tool { name: "media_transcode", description: "Write an MP4 using a required hardware video encoder. Bitrate is bits per second. Set preferSpeed to false for default codec quality.", required: ["path", "output", "codec"], optional: ["bitrate", "preferSpeed"] },
+        contract.Tool { name: "image_thumbnails", description: "Write numbered JPEG thumbnails into an existing directory.", required: ["paths", "directory"], optional: ["maxSize"] },
+    ]
+}
+
+pub fn validate(args: std.json.Cursor) -> str fails { std.json.Bad } {
+    let modes: u64 = 0
+    for key in ["frames", "seconds", "count"] {
+        if args.get_field(key)?.is_some() { modes += 1 }
+    }
+    if modes > 1 { return "Choose only one of frames, seconds or count" }
+    let count = args.u64_or("count", 12)?
+    let columns = args.u64_or("columns", 4)?
+    if count < 1 || count > 24 || columns < 1 || columns > 24 { return "Expected count and columns in 1..24" }
+    let size = args.u64_or("maxSize", 320)?
+    if size < 1 || size > 8192 { return "Expected maxSize in 1..8192" }
+    ""
+}

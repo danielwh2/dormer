@@ -1,0 +1,27 @@
+namespace registry
+
+pub struct Entry {
+    pub domain: str,
+    pub tool: contract.Tool,
+}
+
+pub fn entries() -> Vec<Entry> {
+    let list: Vec<Entry> = []
+    for tool in web.tools() { list.push(Entry { domain: "web", tool: tool.clone() }) }
+    for tool in media.tools() { list.push(Entry { domain: "media", tool: tool.clone() }) }
+    list
+}
+
+pub fn validate(item: Entry, data: std.json.Cursor) -> str fails { std.json.Bad } {
+    let issue = item.tool.validate(data)?
+    if !issue.is_empty() { return issue }
+    match item.domain {
+        "web" => web.validate(data)?,
+        "media" => media.validate(data)?,
+        _ => "Unknown capability",
+    }
+}
+
+pub fn script(item: Entry) -> str {
+    if item.domain == "web" { web.script(item.tool.name) } else { "" }
+}

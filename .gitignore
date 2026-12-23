@@ -1,0 +1,9 @@
+.blood/
+build/
+.DS_Store
+__pycache__/
+dist/
+.build/
+.swiftpm/
+node_modules/
+*.pyc

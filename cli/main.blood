@@ -1,0 +1,24 @@
+namespace cli
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, kit.Native } {
+        let args = std.os.args()
+        if args.len() == 0 || args.len() > 2 {
+            std.sys.Stdio.eprintln("usage: bnk list | mcp | session | TOOL [JSON]")
+            return 2
+        }
+        if args[0] == "mcp" || args[0] == "session" {
+            loop {
+                let size = kit.Native.line()
+                if size == 0 { return 0 }
+                let request = kit.take(size)
+                let result = kit.next(args[0] == "mcp", request)
+                if !result.is_empty() { std.sys.Stdio.write_out("$result\n") catch { std.sys.IoError { .. } => { return 1 } } }
+            }
+        }
+        let data = if args.len() > 1 { args[1].clone() } else { "{}" }
+        let result = if args[0] == "list" { kit.catalog() } else { kit.call(args[0], data) }
+        std.sys.Stdio.write_out("$result\n") catch { std.sys.IoError { .. } => { return 1 } }
+        if args[0] != "list" && (std.json.Cursor.new(result).get_field("error") ?? .None).is_some() { 1 } else { 0 }
+    }
+}

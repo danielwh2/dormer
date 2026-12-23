@@ -1,0 +1,44 @@
+namespace kit
+
+pub extern service Native {
+    fn perform(domain: [u8], name: [u8], args: [u8], script: [u8]) -> u64 = "bnk_host_perform";
+    fn read(mut out: [u8]) -> u64 = "bnk_host_read";
+    fn save(bytes: [u8]) -> u64 = "bnk_host_save";
+    fn begin(id: [u8]) -> u64 = "bnk_host_begin";
+    fn ticket() -> u64 = "bnk_host_ticket";
+    fn line() -> u64 = "bnk_host_line";
+    fn view(tab: [u8]) -> u64 = "bnk_host_view";
+}
+
+pub fn take(size: u64) -> str needs { Native } {
+    let bytes = std.bytes.Bytes.zeroed(size)
+    if Native.read(mut bytes.slice_mut(0, size)) != size { return "" }
+    bytes.to_str() ?? ""
+}
+
+pub fn catalog() -> str {
+    let entries: Vec<str> = []
+    for item in registry.entries() { entries.push(item.tool.schema_for(item.domain)) }
+    "[${std.text.join(entries, ",")}]"
+}
+
+pub fn error(message: str) -> str {
+    "{\"error\":${std.json.encode(message)},\"code\":\"invalid_arguments\"}"
+}
+
+pub fn call(name: str, args: str) -> str needs { Native } {
+    if args.len() > 1048576 { return error("Request exceeds 1 MiB") }
+    let data = std.json.Cursor.new(args)
+    let check = data
+    if !(try check.skip_value()).is_ok() || !check.at_end() { return error("Malformed arguments") }
+    for item in registry.entries() {
+        if name != item.tool.name { continue }
+        let issue = registry.validate(item, data) ?? "Invalid arguments"
+        if !issue.is_empty() { return error(issue) }
+        let size = Native.perform(item.domain, name, args, registry.script(item))
+        // A queued request is completed by the transport on a later loop turn.
+        if size == 0 { return "" }
+        return take(size)
+    }
+    error("Unknown tool: $name")
+}

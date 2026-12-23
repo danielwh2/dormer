@@ -1,0 +1,11 @@
+namespace kit.tests
+
+test "JSON-RPC preserves ids and ignores notifications" {
+    provide { kit.Native } {
+        assert kit.rpc(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_empty()
+        let reply = kit.rpc(r#"{"jsonrpc":"2.0","method":"ping","id":"a\"b"}"#)
+        assert std.json.Cursor.new(reply).field("id")?.as_str()? == "a\"b"
+        assert kit.rpc("not-json").contains("-32700")
+        assert kit.rpc(r#"{"jsonrpc":"2.0","id":1,"method":"unknown"}"#).contains("-32601")
+    }
+}

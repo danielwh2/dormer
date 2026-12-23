@@ -1,0 +1,148 @@
+"""Build the macOS arm64 SDK from the same Blood packages as the CLI."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SDK = Path(__file__).resolve().parent
+ROOT = SDK.parent
+BUILD = ROOT / 'build'
+DIST = ROOT / 'dist'
+NAME = 'BloodNativeKit'
+MODULE = 'CBloodNativeKit'
+SLICE = 'macos-arm64'
+
+
+def build_swift(package, work):
+    # Blood 0.0.19 rejects final-link flags when producing a static archive.
+    # Transfer the runtime's libraries to the Clang module in a private copy.
+    for folder in ('contract', 'web', 'media', 'registry', 'runtime', 'cli', 'cabi'):
+        shutil.copytree(ROOT / folder, work / folder)
+    shutil.copy2(ROOT / 'workspace.blood', work)
+    manifest = work / 'runtime/package.blood'
+    text = manifest.read_text()
+    links = []
+    for field, directive in [('libs', 'link'), ('frameworks', 'link framework')]:
+        match = re.search(rf'^\s*{field}:\s*(\[[^\]]*\])', text, re.MULTILINE)
+        if not match:
+            raise ValueError(f'Expected {field} in runtime/package.blood')
+        links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]))
+        text = text[:match.start()] + text[match.end():]
+    manifest.write_text(text)
+
+    bundle = package / (MODULE + '.xcframework')
+    library = bundle / SLICE / ('lib' + MODULE + '.a')
+    headers = library.parent / 'Headers'
+    headers.mkdir(parents=True)
+    header = headers / 'bnk.h'
+    subprocess.run([os.environ.get('BLOOD', str(Path.home() / '.local/bin/blood')), 'build', 'kit.cabi',
+                    '--release', '--emit', 'staticlib', '--emit-header', header, '-o', library], cwd=work, check=True)
+    if header.read_bytes() != (BUILD / 'bnk.h').read_bytes():
+        raise ValueError('Static and dynamic Blood headers disagree')
+    module = [f'module {MODULE} {{', '    header "bnk.h"', '    export *', *links, '}']
+    (headers / 'module.modulemap').write_text('\n'.join(module) + '\n')
+    info = dict(CFBundlePackageType='XFWK', XCFrameworkFormatVersion='1.0', AvailableLibraries=[
+        dict(LibraryIdentifier=SLICE, LibraryPath=library.name, HeadersPath='Headers',
+             SupportedArchitectures=['arm64'], SupportedPlatform='macos')])
+    (bundle / 'Info.plist').write_bytes(plistlib.dumps(info))
+    shutil.copy2(SDK / 'Package.swift', package)
+    shutil.copytree(SDK / 'Sources', package / 'Sources')
+
+
+def ts_type(schema):
+    if 'enum' in schema:
+        return ' | '.join(json.dumps(value) for value in schema['enum'])
+    if schema.get('type') == 'array':
+        return f"Array<{ts_type(schema['items'])}>"
+    return {None: 'unknown', 'object': 'Record<string, string>', 'integer': 'number', 'number': 'number',
+            'string': 'string', 'boolean': 'boolean'}[schema.get('type')]
+
+
+def declarations(catalog):
+    lines = ["// Generated from bnk list.",
+             "export function call(name: 'list'): Array<{name: string, description: string, inputSchema: object}>;"]
+    async_calls = ['export class Session {', '  constructor(executable?: string);', '  close(): Promise<void>;']
+    lines.extend([
+        'export type TabEvent = { v: 2; tabId: string } & (',
+        '  | { type: "navigation.finished" | "popup.opened"; data: {tabId: string; url: string} }',
+        '  | { type: "popup.failed" | "download.failed"; data: {code: string; error: string} }',
+        '  | { type: "download.started"; data: {path: string; suggestedName: string} }',
+        '  | { type: "download.finished"; data: {path: string} }',
+        '  | { type: "handoff.shown" | "handoff.hidden" | "process.terminated"; data: object });',
+    ])
+    for tool in catalog:
+        schema = tool['inputSchema']
+        fields = []
+        for name, prop in schema['properties'].items():
+            optional = '' if name in schema['required'] else '?'
+            fields.append(f'  {name}{optional}: {ts_type(prop)};')
+        required = '' if schema['required'] else '?'
+        args = tool['name'] + '_args'
+        lines.extend([f'export interface {args} {{', *fields, '}'])
+        signature = f"call(name: '{tool['name']}', args{required}: {args})"
+        result = '{events: TabEvent[]}' if tool['name'] == 'preview_events' else 'Record<string, unknown>'
+        lines.append(f'export function {signature}: {result};')
+        async_calls.append(f'  {signature}: Promise<{result}>;')
+    lines.extend([*async_calls, '}'])
+    return '\n'.join(lines) + '\n'
+
+
+def assemble(package, work):
+    build_swift(package, work)
+    for target, source in {
+        'bin/bnk': BUILD / 'bnk', 'include/bnk.h': BUILD / 'bnk.h',
+        'lib/libbnk.dylib': BUILD / 'libbnk.dylib', 'lib/bnk.node': BUILD / 'bnk.node',
+        'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',
+        'lib/index.mjs': BUILD / 'index.mjs', 'README.md': SDK / 'README.md',
+        'python/blood_native_kit.py': SDK / 'python/blood_native_kit.py',
+    }.items():
+        path = package / target
+        path.parent.mkdir(exist_ok=True)
+        shutil.copy2(source, path)
+    shutil.copytree(SDK / 'examples', package / 'examples', dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('.build', '.swiftpm', '__pycache__', '.DS_Store'))
+    catalog = json.loads(subprocess.check_output([package / 'bin/bnk', 'list']))
+    (package / 'lib/index.d.mts').write_text(declarations(catalog))
+    (package / 'tools.json').write_text(json.dumps(catalog, indent=2) + '\n')
+
+
+def main():
+    DIST.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as staging:
+        stage = Path(staging)
+        package = stage / NAME
+        assemble(package, stage / 'source')
+        archive = stage / f'{NAME}-{SLICE}.zip'
+        shutil.make_archive(str(archive.with_suffix('')), 'zip', stage, NAME)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        checksum = archive.with_suffix('.zip.sha256')
+        checksum.write_text(f'{digest}  {archive.name}\n')
+        subprocess.run([sys.executable, ROOT / 'tests/sdk.py', archive], check=True)
+        products = [package, archive, checksum]
+        backups = stage / 'previous'
+        backups.mkdir()
+        published = []
+        try:
+            for product in products:
+                target = DIST / product.name
+                if target.exists():
+                    target.rename(backups / target.name)
+                product.rename(target)
+                published.append(target)
+        except BaseException:
+            for target in published:
+                target.rename(stage / target.name)
+            for previous in backups.iterdir():
+                previous.rename(DIST / previous.name)
+            raise
+        print(f'Packaged {DIST / archive.name}')
+
+
+if __name__ == '__main__':
+    main()

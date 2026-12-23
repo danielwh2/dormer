@@ -1,0 +1,26 @@
+namespace web
+
+pub fn tools() -> Vec<contract.Tool> {
+    [
+        contract.Tool { name: "preview_open", description: "Open an offscreen tab. Use about:blank to prepare before navigation. Set open for a window, root for kit://app/, profile for a persistent UUID store, lockOrigin for same-origin navigation.", required: ["url"], optional: ["tabId", "root", "profile", "offscreen", "popups", "safari", "blockAssets", "downloadDirectory", "uploadRoot", "open", "lockOrigin", "width", "height", "timeoutMs"] },
+        contract.Tool { name: "preview_status", description: "Return the tab's URL, title, loading state and viewport.", required: [], optional: ["tabId"] },
+        contract.Tool { name: "preview_close", description: "Dispose a tab and its window.", required: [], optional: ["tabId"] },
+        contract.Tool { name: "preview_resize", description: "Resize a tab in CSS pixels.", required: ["width", "height"], optional: ["tabId"] },
+        contract.Tool { name: "preview_navigate", description: "Navigate an existing tab and wait for load.", required: ["url"], optional: ["tabId", "timeoutMs"] },
+        contract.Tool { name: "preview_evaluate", description: "Evaluate a JavaScript expression and await its JSON result.", required: ["expression"], optional: ["tabId", "timeoutMs"] },
+        contract.Tool { name: "preview_act", description: "Target a CSS locator, aria-ref= ID or x/y. Type takes text and optional clear. Scroll by deltaX/deltaY. Key chords use key and modifiers. Select by value. Upload relative to uploadRoot.", required: ["action"], optional: ["tabId", "locator", "x", "y", "text", "clear", "deltaX", "deltaY", "timeoutMs", "native", "key", "modifiers", "path", "value"] },
+        contract.Tool { name: "preview_snapshot", description: "Read DOM, accessibility tree and diagnostics. includeImage adds a PNG. save writes output.", required: [], optional: ["tabId", "includeImage", "marks", "save", "output"] },
+        contract.Tool { name: "preview_capture", description: "Take a viewport PNG, inline or to an exclusive output path.", required: [], optional: ["tabId", "output"] },
+        contract.Tool { name: "preview_trace", description: "Read recent console messages and resource timing entries.", required: [], optional: ["tabId", "clear"] },
+        contract.Tool { name: "preview_cookies", description: "Read cookies in the tab's data store, including HTTP-only cookies.", required: [], optional: ["tabId"] },
+        contract.Tool { name: "preview_send", description: "Dispatch a native-message event to a local kit://app page.", required: ["message"], optional: ["tabId"] },
+        contract.Tool { name: "preview_receive", description: "Drain local page messages sent through window.webkit.messageHandlers.native.", required: [], optional: ["tabId"] },
+        contract.Tool { name: "preview_events", description: "Drain typed tab events including popup and download results.", required: [], optional: ["tabId"] },
+        contract.Tool { name: "preview_handoff", description: "Show or hide the same persistent WebKit view for human interaction.", required: ["show"], optional: ["tabId"] },
+        contract.Tool { name: "preview_wait_for", description: "Wait for a CSS locator, text, URL substring or network idle.", required: ["condition"], optional: ["tabId", "value", "timeoutMs"] },
+        contract.Tool { name: "preview_back", description: "Navigate back.", required: [], optional: ["tabId", "timeoutMs"] },
+        contract.Tool { name: "preview_forward", description: "Navigate forward.", required: [], optional: ["tabId", "timeoutMs"] },
+        contract.Tool { name: "preview_reload", description: "Reload the current page.", required: [], optional: ["tabId", "timeoutMs"] },
+        contract.Tool { name: "preview_set_cookies", description: "Set bnk_test_ preference cookies on an ephemeral loopback fixture.", required: ["cookies"], optional: ["tabId"] },
+    ]
+}

@@ -1,0 +1,1 @@
+Workspace { members: ["contract", "web", "media", "registry", "runtime", "cli", "cabi"] }

@@ -1,0 +1,6 @@
+Package {
+    name: "cli"
+    entry: "cli.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "kit", allow_ffi: true }]
+}

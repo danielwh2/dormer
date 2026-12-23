@@ -1,0 +1,8 @@
+namespace media.tests
+
+test "sampling modes are exclusive and bounded" {
+    for bad in [r#"{"count":25}"#, r#"{"count":0}"#, r#"{"seconds":[0],"frames":[0]}"#, r#"{"maxSize":8193}"#] {
+        assert !media.validate(std.json.Cursor.new(bad))?.is_empty()
+    }
+    assert media.validate(std.json.Cursor.new(r#"{"count":24}"#))?.is_empty()
+}

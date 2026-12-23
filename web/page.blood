@@ -1,0 +1,191 @@
+namespace web
+
+/// The automation scripts run in a private content world. Only the console hook,
+/// explicit evaluation and local app event delivery run with page globals.
+pub fn script(name: str) -> str {
+    match name {
+        "preview_open" => r#"
+            (() => {
+              const send = (level, values) => {
+                try {
+                  const text = values.map(x => String(x).slice(0, 2048)).join(' ').slice(0, 4096);
+                  window.webkit.messageHandlers.diagnostics.postMessage({level, text});
+                } catch {}
+              };
+              for (const level of ['debug','log','info','warn','error']) {
+                const original = console[level].bind(console);
+                console[level] = (...args) => { send(level,args); original(...args); };
+              }
+              let active = 0, changed = performance.now();
+              const begin = () => { active++; changed = performance.now(); };
+              const end = () => { active--; changed = performance.now(); };
+              const fetchPage = window.fetch;
+              window.fetch = function(...args) {
+                begin();
+                try { return fetchPage.apply(this,args).finally(end); } catch (e) { end(); throw e; }
+              };
+              const sendRequest = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.send = function(...args) {
+                begin(); this.addEventListener('loadend',end,{once:true});
+                try { return sendRequest.apply(this,args); }
+                catch (e) { this.removeEventListener('loadend',end); end(); throw e; }
+              };
+              Object.defineProperty(window,'__bnkIdle',{get:()=>!active && performance.now()-changed>=300});
+              addEventListener('error', e => send('error', [e.message]));
+              addEventListener('unhandledrejection', e => send('error', [e.reason]));
+            })();
+        "#,
+        "preview_wait_for" => r#"
+            const {condition,value} = options;
+            if (condition!=='network_idle' && !value) throw Error('Expected value');
+            if (condition==='selector') return !!document.querySelector(value);
+            if (condition==='text') return document.body?.innerText.includes(value) || false;
+            if (condition==='url') return location.href.includes(value);
+            if (condition!=='network_idle') throw Error('Invalid wait condition');
+            return document.readyState==='complete' && window.__bnkIdle===true &&
+              performance.getEntriesByType('resource').every(r=>performance.now()-r.responseEnd>=300);
+        "#,
+        "preview_snapshot" => r#"
+            const roles = {a:'link',button:'button',textarea:'textbox',select:'combobox',
+              img:'img',nav:'navigation',main:'main',li:'listitem',ul:'list',ol:'list',
+              h1:'heading',h2:'heading',h3:'heading',h4:'heading',h5:'heading',h6:'heading'};
+            const input = {checkbox:'checkbox',radio:'radio',button:'button',submit:'button',range:'slider'};
+            const refs = globalThis.refs = new Map();
+            const epoch = crypto.getRandomValues(new Uint32Array(1))[0];
+            const interactiveElements = [], accessibilityTree = [];
+            let budget = 5000;
+            function visit(root,dx,dy,depth) {
+              if (depth>16) return;
+              const walker = root.ownerDocument?.createTreeWalker(root,1) || root.createTreeWalker(root,1);
+              for (let el; budget>0 && refs.size<300 && (el=walker.nextNode());) {
+              budget--;
+              const r = el.getBoundingClientRect();
+              const box = {x:r.x+dx,y:r.y+dy,width:r.width,height:r.height};
+              if (el.shadowRoot) visit(el.shadowRoot,dx,dy,depth+1);
+              if (el.localName==='iframe' && el.contentDocument)
+                visit(el.contentDocument,box.x+el.clientLeft,box.y+el.clientTop,depth+1);
+              if (!el.getClientRects().length || el.closest('[aria-hidden=true], [inert]') ||
+                  getComputedStyle(el).visibility !== 'visible') continue;
+              const tag = el.localName;
+              const role = el.getAttribute('role') || (tag==='input' ? input[el.type]||'textbox' : roles[tag]);
+              const active = el.tabIndex>=0 || el.isContentEditable || el.hasAttribute('onclick') ||
+                ['button','link','textbox','radio','checkbox','combobox','slider'].includes(role);
+              if (!role && !active) continue;
+              const label = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+                .map(id => root.getElementById(id)?.textContent).join(' ').trim();
+              const name = (label || el.getAttribute('aria-label') || el.labels?.[0]?.innerText ||
+                el.alt || el.innerText || el.placeholder || el.title || '').trim().slice(0,256);
+              const ref = 'e'+epoch+'-'+refs.size;
+              refs.set(ref,{el,dx,dy});
+              const node = {ref,box,role:role||'generic',name,disabled:!!el.disabled,tag};
+              accessibilityTree.push(node);
+              if (active) interactiveElements.push({...node,mark:interactiveElements.length+1,locator:'aria-ref='+ref});
+              }
+            }
+            visit(document,0,0,0);
+            return {visibleText:(document.body?.innerText||'').slice(0,20000),
+              dom:document.documentElement.outerHTML.slice(0,64000),interactiveElements,accessibilityTree};
+        "#,
+        "preview_act" => r#"
+            const {locator,x,y,action,text,clear,deltaX=0,deltaY=0} = options;
+            const ref = locator?.startsWith('aria-ref=') ? globalThis.refs?.get(locator.slice(9)) : null;
+            const resolve = () => locator?.startsWith('aria-ref=') ? ref?.el :
+              locator ? document.querySelector(locator) : x!=null ? document.elementFromPoint(x,y) :
+              action==='scroll' ? window : document.activeElement;
+            const end = performance.now()+Math.max(0,(options.timeoutMs??15000)-150);
+            let el = resolve();
+            while (!el && !locator?.startsWith('aria-ref=') && performance.now()<end) {
+              await new Promise(done=>setTimeout(done,30)); el = resolve();
+            }
+            if (!el || el.isConnected===false || el.disabled) throw Error('Missing, stale or disabled target');
+            if (action==='select_option') {
+              if (el.tagName!=='SELECT' || ![...el.options].some(o=>o.value===options.value && !o.disabled))
+                throw Error('Missing option');
+              el.value=options.value;
+              for (const name of ['input','change']) el.dispatchEvent(new Event(name,{bubbles:true}));
+              return true;
+            }
+            if (action==='upload_file' && (el.tagName!=='INPUT' || el.type!=='file' || el.ownerDocument!==document))
+              throw Error('Expected a main document file input');
+            if (options.native && action!=='type') {
+              // Let WebKit commit the scrolling tree before sending the first wheel event.
+              if (action==='scroll') await new Promise(resolve=>{
+                requestAnimationFrame(()=>requestAnimationFrame(resolve));
+                setTimeout(resolve,85);
+              });
+              if (locator) el.scrollIntoView({block:'nearest',behavior:'instant'});
+              if (action==='press_key' && locator) el.focus();
+              const r = el===window ? {left:0,top:0,width:innerWidth,height:innerHeight} : el.getBoundingClientRect();
+              const waitForMouseUp = action==='click' || action==='double_click';
+              if (waitForMouseUp) {
+                const doc = el.ownerDocument;
+                globalThis.bnkMouseUp = new Promise(resolve=>{
+                  function finish() {
+                    doc.removeEventListener('mouseup',released,true);
+                    clearTimeout(timer);
+                    resolve(true);
+                  }
+                  function released(event) {
+                    if (event.isTrusted && (action==='click' || event.detail===2)) finish();
+                  }
+                  const timer = setTimeout(finish,150);
+                  doc.addEventListener('mouseup',released,true);
+                });
+              }
+              return {waitForMouseUp,x:x??(r.left+r.width/2+(ref?.dx||0)),y:y??(r.top+r.height/2+(ref?.dy||0))};
+            }
+            if (action==='hover') for (const name of ['mouseover','mouseenter','mousemove'])
+              el.dispatchEvent(new MouseEvent(name,{bubbles:true}));
+            if (action==='double_click') {
+              el.click(); el.click(); el.dispatchEvent(new MouseEvent('dblclick',{detail:2,bubbles:true}));
+            }
+            if (action==='right_click') el.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true}));
+            if (action==='scroll') el.scrollBy({left:deltaX,top:deltaY,behavior:'instant'});
+            if (action==='click') { el.scrollIntoView({block:'nearest'}); el.focus(); el.click(); }
+            if (action==='type') {
+              el.focus();
+              if (el.isContentEditable) el.textContent = (clear?'':el.textContent)+text;
+              else {
+                if (el.readOnly || !['INPUT','TEXTAREA'].includes(el.tagName) || el.type==='file')
+                  throw Error('Expected editable target');
+                const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set;
+                setter.call(el,(clear?'':el.value)+text);
+              }
+              el.dispatchEvent(new InputEvent('input',{bubbles:true,data:text,inputType:'insertText'}));
+              el.dispatchEvent(new Event('change',{bubbles:true}));
+            }
+            return true;
+        "#,
+        "preview_send" => r#"return dispatchEvent(new CustomEvent('native-message',{detail:options.message}));"#,
+        "preview_trace" => r#"
+            const events = performance.getEntriesByType('resource').slice(-200).map(e=>({
+              url:e.name.slice(0,2048),type:e.initiatorType,start:e.startTime,duration:e.duration,
+              bytes:e.transferSize,status:e.responseStatus||0}));
+            if (options.clear) performance.clearResourceTimings();
+            return events;
+        "#,
+        _ => "",
+    }
+}
+
+pub fn validate(a: std.json.Cursor) -> str fails { std.json.Bad } {
+    let width = a.u64_or("width", 1024)?
+    let height = a.u64_or("height", 768)?
+    if width < 1 || height < 1 || width > 4096 || height > 4096 { return "Viewport must be in 1..4096" }
+    let timeout = a.u64_or("timeoutMs", 15000)?
+    if timeout < 100 || timeout > 60000 { return "Use timeoutMs in 100..60000" }
+    let point = a.get_field("x")?.is_some()
+    let locator = a.get_field("locator")?.is_some()
+    if point != a.get_field("y")?.is_some() || (point && locator) { return "Pass a locator or both x and y" }
+    let action = a.str_or("action", "none")?
+    match action {
+        "none" => if a.get_field("action")?.is_some() { "Invalid action" } else { "" },
+        "press_key" => if a.get_field("key")?.is_none() { "Missing key" } else { "" },
+        "select_option" => if !locator || a.get_field("value")?.is_none() { "Pass locator and value" } else { "" },
+        "upload_file" => if !locator || a.get_field("path")?.is_none() { "Pass locator and path" } else { "" },
+        "click" | "double_click" | "right_click" | "hover" => if !point && !locator { "Click requires a target" } else { "" },
+        "type" => if a.get_field("text")?.is_none() { "Type requires text" } else { "" },
+        "scroll" => if a.get_field("deltaX")?.is_none() && a.get_field("deltaY")?.is_none() { "Scroll requires a delta" } else { "" },
+        _ => "Invalid action",
+    }
+}

@@ -1,0 +1,8 @@
+namespace web.tests
+
+test "unambiguous locators and required action parameters" {
+    for bad in [r#"{"x":2}"#, r#"{"action":"click"}"#, r#"{"action":"type"}"#, r#"{"action":"scroll"}"#, r#"{"width":0}"#, r#"{"x":2,"y":3,"locator":"a"}"#] {
+        assert !web.validate(std.json.Cursor.new(bad))?.is_empty()
+    }
+    assert web.validate(std.json.Cursor.new(r#"{"action":"click","x":0,"y":1}"#))?.is_empty()
+}

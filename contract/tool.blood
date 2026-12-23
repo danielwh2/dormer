@@ -1,0 +1,94 @@
+namespace contract
+
+pub struct Tool {
+    pub name: str,
+    pub description: str,
+    pub required: Vec<str>,
+    pub optional: Vec<str>,
+}
+
+priv fn kind(key: str) -> str {
+    match key {
+        "includeImage" | "open" | "clear" | "lockOrigin" | "save" | "preferSpeed" | "offscreen" | "marks" | "show" | "blockAssets" | "popups" | "safari" | "native" => "boolean",
+        "width" | "height" | "count" | "maxSize" | "columns" | "bitrate" | "timeoutMs" => "integer",
+        "x" | "y" | "deltaX" | "deltaY" => "number",
+        "seconds" | "frames" | "paths" => "array",
+        "message" | "cookies" => "any",
+        _ => "string",
+    }
+}
+
+priv fn property(key: str) -> str {
+    let t = kind(key)
+    match key {
+        "message" => "{}",
+        "cookies" => r#"{"type":"object","additionalProperties":{"type":"string"}}"#,
+        "condition" => r#"{"type":"string","enum":["selector","text","url","network_idle"]}"#,
+        "action" => r#"{"type":"string","enum":["click","type","scroll","double_click","right_click","hover","press_key","select_option","upload_file"]}"#,
+        "codec" => r#"{"type":"string","enum":["h264","hevc"]}"#,
+        "count" => r#"{"type":"integer","minimum":1,"maximum":24}"#,
+        "paths" => r#"{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256}"#,
+        "frames" | "seconds" => {
+            let item = if key == "frames" { "integer" } else { "number" }
+            "{\"type\":\"array\",\"items\":{\"type\":\"$item\",\"minimum\":0},\"minItems\":1,\"maxItems\":24}"
+        },
+        _ => "{\"type\":\"$t\"}",
+    }
+}
+
+pub fn Tool.schema(tool: Tool) -> str { tool.schema_for("custom") }
+
+pub fn Tool.schema_for(tool: Tool, domain: str) -> str {
+    let props: Vec<str> = []
+    for keys in [tool.required.clone(), tool.optional.clone()] {
+        for key in keys { props.push("\"$key\":${property(key)}") }
+    }
+    let fields = std.text.join(props, ",")
+    let desc = std.json.encode(tool.description)
+    let req = std.json.encode(tool.required)
+    "{\"_meta\":{\"version\":2,\"capability\":\"$domain\"},\"name\":\"${tool.name}\",\"description\":$desc,\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":$req,\"additionalProperties\":false}}"
+}
+
+priv fn valid(key: str, v: std.json.Cursor) -> bool fails { std.json.Bad } {
+    match kind(key) {
+        "boolean" => v.kind()? is .Bool,
+        "integer" => v.as_u64()? <= 2147483647,
+        "number" => { let n = v.as_f64()?; n >= -10000000.0 && n <= 10000000.0 },
+        "any" => true,
+        "array" => {
+            let list = v
+            let count: u64 = 0
+            while list.next_elem()? is .Some(item) {
+                count += 1
+                if key == "paths" {
+                    if count > 256 || !valid("path", item)? { return false }
+                } else {
+                    if count > 24 || item.as_f64()? < 0.0 || item.as_f64()? > 2147483647.0 { return false }
+                    if key == "frames" && item.as_u64()? > 2147483647 { return false }
+                }
+            }
+            count > 0
+        },
+        _ => {
+            let s = v.as_str()?
+            s.len() <= 65536 && !s.contains("\x00")
+        },
+    }
+}
+
+pub fn Tool.validate(tool: Tool, args: std.json.Cursor) -> str fails { std.json.Bad } {
+    let fields = args
+    let seen: Vec<str> = []
+    while fields.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if seen.contains(key) || (!tool.required.contains(key) && !tool.optional.contains(key)) {
+            return "Unexpected or duplicate argument: $key"
+        }
+        if !(valid(key, f.value) ?? false) { return "Invalid argument: $key" }
+        seen.push(move key)
+    }
+    for key in tool.required {
+        if !seen.contains(key) { return "Missing argument: $key" }
+    }
+    ""
+}

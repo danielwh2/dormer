@@ -1,0 +1,11 @@
+namespace contract.tests
+
+test "schema and validation agree on array and scalar kinds" {
+    let t = contract.Tool { name: "frames", description: "sample", required: ["path"], optional: ["seconds"] }
+    let schema = t.schema()
+    assert std.json.Cursor.new(schema).field("inputSchema")?.field("properties")?.field("seconds")?.field("type")?.as_str()? == "array"
+    assert t.validate(std.json.Cursor.new(r#"{"path":"/a","seconds":[0,0.25]}"#))?.is_empty()
+    for bad in [r#"{}"#, r#"{"path":3}"#, r#"{"path":"a","path":"b"}"#, r#"{"path":"a","seconds":[-1]}"#, r#"{"path":"a","seconds":[]}"#, r#"{"path":"a","unknown":1}"#] {
+        assert !t.validate(std.json.Cursor.new(bad))?.is_empty()
+    }
+}

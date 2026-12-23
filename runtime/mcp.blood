@@ -1,0 +1,95 @@
+namespace kit
+
+priv fn failure(id: str, code: i32, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}"
+}
+
+priv fn raw(value: std.json.Cursor) -> str {
+    std.text.from_utf8_slice(value.raw() ?? b"") ?? ""
+}
+
+priv fn content(response: str) -> str {
+    let parsed = std.json.Cursor.new(response)
+    if (parsed.get_field("error") ?? .None) is .Some(e) {
+        return "{\"isError\":true,\"structuredContent\":$response,\"content\":[{\"type\":\"text\",\"text\":${raw(e)}}]}"
+    }
+    if (parsed.get_field("screenshot") ?? .None) is .Some(img) {
+        let text = parsed.str_or("text", "PNG capture") ?? "PNG capture"
+        let data = raw(img.field("data") ?? img)
+        return "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}},{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":$data}],\"structuredContent\":$response}"
+    }
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(response)}}],\"structuredContent\":$response}"
+}
+
+priv fn route(request: std.json.Cursor, id: str, method: str) -> str needs { Native } fails { std.json.Bad } {
+    let result = match method {
+        "initialize" => {
+            let version = request.field("params")?.str_or("protocolVersion", "2025-06-18")?
+            let selected = match version {
+                "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" => version.clone(),
+                _ => "2025-06-18",
+            }
+            "{\"protocolVersion\":\"$selected\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-native-kit\",\"version\":\"2.0.0\"}}"
+        },
+        "ping" => "{}",
+        "tools/list" => "{\"tools\":${catalog()}}",
+        "tools/call" => {
+            let params = request.field("params")?
+            let name = params.field("name")?.as_str()?
+            let args = if params.get_field("arguments")? is .Some(a) { raw(a) } else { "{}" }
+            Native.begin(id)
+            return finish(id, call(name, args), true)
+        },
+        _ => { return failure(id, -32601, "Method not found") },
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+}
+
+pub fn rpc(line: str) -> str needs { Native } {
+    let request = std.json.Cursor.new(line)
+    let check = request
+    if !(try check.skip_value()).is_ok() || !check.at_end() {
+        return failure("null", -32700, "Parse error")
+    }
+    let method = request.str_or("method", "") ?? ""
+    if (request.str_or("jsonrpc", "") ?? "") != "2.0" || method.is_empty() {
+        return failure("null", -32600, "Invalid request")
+    }
+    let .Some(token) = (request.get_field("id") ?? .None) else { return "" }
+    let kind = token.kind() ?? .Null
+    if !(kind is .Number) && !(kind is .Str) { return failure("null", -32600, "Invalid id") }
+    let id = raw(token)
+    route(request, id, method) ?? failure(id, -32602, "Invalid parameters")
+}
+
+pub fn finish(id: str, response: str, mcp: bool) -> str {
+    if response.is_empty() { return "" }
+    if mcp { return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":${content(response)}}" }
+    if id.is_empty() { return response.clone() }
+    "{\"v\":2,\"id\":$id,\"result\":$response}"
+}
+
+pub fn command(line: str) -> str needs { Native } {
+    let request = std.json.Cursor.new(line)
+    let end = request
+    if !(try end.skip_value()).is_ok() || !end.at_end() { return error("Malformed request") }
+    let id = if (request.get_field("id") ?? .None) is .Some(token) {
+        let kind = token.kind() ?? .Null
+        if !(kind is .Number) && !(kind is .Str) { return error("Expected string or numeric id") }
+        raw(token)
+    } else { "" }
+    if (request.u64_or("v", 2) ?? 0) != 2 { return finish(id, error("Unsupported protocol version"), false) }
+    let name = request.str_or("name", "") ?? ""
+    let args = if (request.get_field("arguments") ?? .None) is .Some(value) { raw(value) } else { "{}" }
+    Native.begin(id)
+    finish(id, call(name, args), false)
+}
+
+pub fn next(mcp: bool, line: str) -> str needs { Native } {
+    let size = Native.ticket()
+    if size > 0 {
+        let token = take(size)
+        return finish(if token == "-" { "" } else { token.clone() }, line, mcp)
+    }
+    if mcp { rpc(line) } else { command(line) }
+}
