@@ -7,6 +7,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
+
+DARWIN = sys.platform == 'darwin'
+RPATH = '@loader_path/lib' if DARWIN else '$ORIGIN/lib'
 
 from integration import site
 
@@ -68,8 +72,15 @@ def check_mcp(package, catalog, output):
 def main():
     with tempfile.TemporaryDirectory(prefix='bnk sdk ') as directory:
         tmp = Path(directory).resolve()
-        run(tmp, 'ditto', '-x', '-k', Path(sys.argv[1]).resolve(), tmp)
+        archive = Path(sys.argv[1]).resolve()
+        if DARWIN:
+            run(tmp, 'ditto', '-x', '-k', archive, tmp)
+        else:
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(tmp)
         package = tmp / 'BloodNativeKit'
+        if not DARWIN:
+            (package / 'bin/bnk').chmod(0o755)
         public = tmp / 'web'
         public.mkdir()
         (public / 'index.html').write_text('<title>SDK</title><p>fixture</p>')
@@ -84,14 +95,14 @@ def main():
                       for name in re.findall(r'`([^`]+)`', line.split('|')[1])}
         assert documented == names, documented ^ names
         run(package, 'clang', '-Wall', '-Wextra', '-Werror', 'examples/catalog.c',
-            '-Iinclude', '-Llib', '-lbnk', '-Wl,-rpath,@loader_path/lib', '-o', 'catalog')
+            '-Iinclude', '-Llib', '-lbnk', f'-Wl,-rpath,{RPATH}', '-o', 'catalog')
         assert json.loads(run(package, './catalog')) == catalog
         output = tmp / 'web capture.png'
         with site(public) as url:
             check_python(package, url, output, catalog)
             rustc = os.environ.get('RUSTC', str(Path.home() / '.cargo/bin/rustc'))
             run(package, rustc, '--edition', '2021', 'examples/embed.rs', '-L', 'lib',
-                '-C', 'link-arg=-Wl,-rpath,@loader_path/lib', '-o', 'embed')
+                '-C', f'link-arg=-Wl,-rpath,{RPATH}', '-o', 'embed')
             assert 'closed' in run(package, './embed', url)
         check_mcp(package, catalog, output)
         node = """
@@ -105,10 +116,11 @@ def main():
         assert run(package, 'node', 'examples/session.mts').strip() == 'one, two'
         assert all(item['_meta']['version'] == 2 for item in catalog)
         print('Extracted CLI, C, Python, Rust, Node, TypeScript and MCP passed', flush=True)
-        desktop = run(package, 'swift', 'run', '--package-path', 'examples/Desktop',
-                      '-c', 'release', 'Desktop', '--check')
-        assert 'Desktop embedding passed' in desktop
-        print(desktop.strip())
+        if DARWIN:
+            desktop = run(package, 'swift', 'run', '--package-path', 'examples/Desktop',
+                          '-c', 'release', 'Desktop', '--check')
+            assert 'Desktop embedding passed' in desktop
+            print(desktop.strip())
 
 
 if __name__ == '__main__':

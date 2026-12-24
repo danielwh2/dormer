@@ -1,14 +1,14 @@
 # Blood Native Kit SDK
 
-Use the extracted `BloodNativeKit` folder on Apple Silicon, macOS 14+. The SDK includes its runtime. Consumers need no Blood compiler. WebKit requires a logged-in desktop session, including for offscreen capture. In the source repo, run `make package` and change into `dist/BloodNativeKit` before trying the commands below.
+Use the extracted `BloodNativeKit` folder on Apple Silicon, macOS 14+, or Linux x86-64 with WebKitGTK 4.1 (GTK 3). The Linux folder ships `lib/libbnk.so` and the CLI, Python, Node, C and Rust clients; the Swift and AppKit host is macOS only. The SDK includes its runtime. Consumers need no Blood compiler. WebKit requires a logged-in desktop session, including for offscreen capture. In the source repo, run `make package` and change into `dist/BloodNativeKit` before trying the commands below.
 
 | Host | Entry point | Lifetime |
 | --- | --- | --- |
-| AppKit or SwiftUI | Local Swift package `BloodNativeKit` | Retain one `BrowserTab` per view on the main actor |
+| AppKit or SwiftUI (macOS) | Local Swift package `BloodNativeKit` | Retain one `BrowserTab` per view on the main actor |
 | Terminal UI or script | Python `Session` or `bin/bnk session` | One subprocess per independent session |
 | Agent | `bin/bnk mcp` | One stdio connection per trusted client |
 | Node or TypeScript | `lib/index.mjs` | Async `Session` per child or direct `call` on main thread |
-| C, Rust or another native host | `include/bnk.h` and `lib/libbnk.dylib` | One runtime per process, main-thread calls |
+| C, Rust or another native host | `include/bnk.h` and `lib/libbnk.dylib` (`libbnk.so` on Linux) | One runtime per process, main-thread calls |
 
 ## Discover and run
 
@@ -114,10 +114,10 @@ For concurrency use `import { Session } from './lib/index.mjs'`, then `const kit
 
 ## C and Rust
 
-Compile the catalog example with `clang examples/catalog.c -Iinclude -Llib -lbnk -Wl,-rpath,@loader_path/lib -o catalog` and run `./catalog`. Keep the header and library from the same build. Sign the library with your app for distribution. The Rust example uses the same ABI.
+Compile the catalog example with `clang examples/catalog.c -Iinclude -Llib -lbnk -Wl,-rpath,@loader_path/lib -o catalog` and run `./catalog` (use `-Wl,-rpath,'$ORIGIN/lib'` on Linux). Keep the header and library from the same build. Sign the library with your app for distribution. The Rust example uses the same ABI.
 
 ```sh
-rustc --edition 2021 examples/embed.rs -L lib -C link-arg=-Wl,-rpath,@loader_path/lib -o embed
+rustc --edition 2021 examples/embed.rs -L lib -C link-arg=-Wl,-rpath,@loader_path/lib -o embed # Linux: -C 'link-arg=-Wl,-rpath,$ORIGIN/lib'
 ./embed https://example.org/
 ```
 

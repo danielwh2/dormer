@@ -1,8 +1,9 @@
-"""Build the macOS arm64 SDK from the same Blood packages as the CLI."""
+"""Build the SDK archive from the same Blood packages as the CLI."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -16,7 +17,9 @@ BUILD = ROOT / 'build'
 DIST = ROOT / 'dist'
 NAME = 'BloodNativeKit'
 MODULE = 'CBloodNativeKit'
-SLICE = 'macos-arm64'
+DARWIN = sys.platform == 'darwin'
+ARCH = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'arm64', 'arm64': 'arm64'}[platform.machine()]
+SLICE = f'macos-{ARCH}' if DARWIN else f'linux-{ARCH}'
 
 
 def build_swift(package, work):
@@ -94,19 +97,25 @@ def declarations(catalog):
 
 
 def assemble(package, work):
-    build_swift(package, work)
-    for target, source in {
+    if DARWIN:
+        build_swift(package, work)
+    copies = {
         'bin/bnk': BUILD / 'bnk', 'include/bnk.h': BUILD / 'bnk.h',
-        'lib/libbnk.dylib': BUILD / 'libbnk.dylib', 'lib/bnk.node': BUILD / 'bnk.node',
+        'lib/bnk.node': BUILD / 'bnk.node',
         'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',
         'lib/index.mjs': BUILD / 'index.mjs', 'README.md': SDK / 'README.md',
         'python/blood_native_kit.py': SDK / 'python/blood_native_kit.py',
-    }.items():
+    }
+    copies['lib/libbnk.dylib' if DARWIN else 'lib/libbnk.so'] = BUILD / ('libbnk.dylib' if DARWIN else 'libbnk.so')
+    for target, source in copies.items():
         path = package / target
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, path)
+    ignore = ['.build', '.swiftpm', '__pycache__', '.DS_Store']
+    if not DARWIN:
+        ignore.append('Desktop')
     shutil.copytree(SDK / 'examples', package / 'examples', dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('.build', '.swiftpm', '__pycache__', '.DS_Store'))
+                    ignore=shutil.ignore_patterns(*ignore))
     catalog = json.loads(subprocess.check_output([package / 'bin/bnk', 'list']))
     (package / 'lib/index.d.mts').write_text(declarations(catalog))
     (package / 'tools.json').write_text(json.dumps(catalog, indent=2) + '\n')

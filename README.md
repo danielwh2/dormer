@@ -143,7 +143,20 @@ make verify
 make bench
 ```
 
+On Linux (Arch and Omarchy, x86-64) the same commands build the WebKitGTK backend in a running Wayland or X11 session:
+
+```sh
+sudo pacman -S webkit2gtk-4.1 gtk3 ffmpeg clang nodejs rust
+BLOOD=/path/to/blood make verify
+(cd dist && sha256sum -c BloodNativeKit-linux-x86_64.zip.sha256)
+```
+
+The `linux` link in `runtime/package.blood` lists the Arch include paths from `pkg-config --cflags webkit2gtk-4.1`; adjust them for other distributions. `make test` reads window state for its background probe, so set `SWAYSOCK` (a headless sway works) or `HYPRLAND_INSTANCE_SIGNATURE`.
+
 ## Honest limits
+
+- The Linux build targets x86-64 with WebKitGTK 4.1 on GTK 3. Hidden tabs render in a `GtkOffscreenWindow` with no compositor surface and no focus; `open:true`, a visible `preview_handoff` and `native` input attach a normal GTK window. GTK still needs a display connection (Wayland or X11) to start.
+- Linux input synthesizes GDK events for the WebKit view, which WebKitGTK delivers as `isTrusted`; `Command` modifiers map to Super. Linux media uses libavcodec: `h264_vaapi`/`hevc_vaapi` when `/dev/dri/renderD128` exists, otherwise libx264/libx265, and `hardware` reports which one ran. The Linux SDK has no Swift or AppKit package.
 
 - macOS 14+ Apple Silicon only, and background WebKit still requires a logged-in GUI session.
 - Cookie writes (`preview_set_cookies`) are scoped to `bnk_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
