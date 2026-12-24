@@ -14,7 +14,7 @@ function unwrap(result) {
 
 /** Direct calls are synchronous and require the macOS main thread. */
 export function call(name, args = {}) {
-  const native = require('./bnk.node');
+  const native = require('./dormer.node');
   return unwrap(JSON.parse(native(name, JSON.stringify(args))));
 }
 
@@ -26,7 +26,7 @@ export class Session {
   #sequence = 0;
   #exit;
 
-  constructor(executable = fileURLToPath(new URL('../bin/bnk', import.meta.url))) {
+  constructor(executable = fileURLToPath(new URL('../bin/dormer', import.meta.url))) {
     const child = this.#child = spawn(executable, ['session'], { stdio: ['pipe', 'pipe', 'inherit'] });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const fail = error => {

@@ -58,21 +58,21 @@ Object PNG(CGImageRef image, NSString *path, NSString *caption) {
 }
 
 Object Snapshot(CGImageRef image, NSString *path, NSString *caption) {
-    NSData *data = BNKSnapshotPNG(image);
+    NSData *data = DMRSnapshotPNG(image);
     if (!data) return PNG(image,path,caption);
     return DeliverPNG(image,data,path,caption);
 }
 
 // Exactly one pending buffer per calling thread. A short read never repeats a command.
-static NSString *const Slot = @"org.blood-native-kit.response.v1";
+static NSString *const Slot = @"dormer.response.v1";
 uint64_t Store(NSData *data) {
     NSThread.currentThread.threadDictionary[Slot] = data;
     return data.length;
 }
-uint64_t bnk_host_save(const void *bytes, size_t length) {
+uint64_t dormer_host_save(const void *bytes, size_t length) {
     @autoreleasepool { return Store([NSData dataWithBytes:bytes length:length]); }
 }
-uint64_t bnk_host_read(void *out, size_t capacity) {
+uint64_t dormer_host_read(void *out, size_t capacity) {
     @autoreleasepool {
         NSMutableDictionary *state = NSThread.currentThread.threadDictionary;
         NSData *data = state[Slot];
@@ -83,15 +83,15 @@ uint64_t bnk_host_read(void *out, size_t capacity) {
         return data.length;
     }
 }
-uint64_t bnk_host_view(const void *tab, size_t length) {
+uint64_t dormer_host_view(const void *tab, size_t length) {
     @autoreleasepool {
         if (!NSThread.isMainThread) return 0;
-        return (uintptr_t)(__bridge void *)BNKView(Text(tab, length));
+        return (uintptr_t)(__bridge void *)DMRView(Text(tab, length));
     }
 }
 
 NSData *Encoded(Object result) {
-    if ([result[@"bnkEncodedReply"] isKindOfClass:NSData.class]) return result[@"bnkEncodedReply"];
+    if ([result[@"dormerEncodedReply"] isKindOfClass:NSData.class]) return result[@"dormerEncodedReply"];
     if (!result || ![NSJSONSerialization isValidJSONObject:result]) result = Failure(@"Non-JSON result");
     return [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingWithoutEscapingSlashes error:nil];
 }
@@ -99,7 +99,7 @@ NSData *Encoded(Object result) {
 static void RunMedia(NSString *name, Object args, Reply done) {
     if (!Streaming()) return done(MediaCall(name,args));
     static dispatch_queue_t worker;
-    if (!worker) worker = dispatch_queue_create("bnk.media", DISPATCH_QUEUE_SERIAL);
+    if (!worker) worker = dispatch_queue_create("dormer.media", DISPATCH_QUEUE_SERIAL);
     dispatch_async(worker, ^{ @autoreleasepool {
         Object result;
         @try { result = MediaCall(name,args); }
@@ -123,8 +123,8 @@ void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Rep
     } @catch (NSException *e) { done(Failure(e.reason)); }
 }
 
-uint64_t bnk_host_perform(const void *cap, size_t capLen, const void *cmd, size_t n,
-                          const void *json, size_t length, const void *script, size_t len) {
+uint64_t dormer_host_perform(const void *cap, size_t capLen, const void *cmd, size_t n,
+                             const void *json, size_t length, const void *script, size_t len) {
     @autoreleasepool {
         static BOOL busy;
         if (!NSThread.isMainThread || busy) return Store(Encoded(Failure(@"Call on an idle main thread")));
@@ -133,7 +133,7 @@ uint64_t bnk_host_perform(const void *cap, size_t capLen, const void *cmd, size_
         Object args = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (![args isKindOfClass:NSDictionary.class]) return Store(Encoded(Failure(@"Expected arguments object")));
         if (Streaming()) {
-            BNKEnqueue(domain,name,args,body);
+            DMREnqueue(domain,name,args,body);
             return 0;
         }
         // Only direct calls need a synchronous bridge. Browser tasks own their deadlines.

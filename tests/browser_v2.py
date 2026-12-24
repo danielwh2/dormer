@@ -102,8 +102,8 @@ def browser_v2(server, root, url):
     popup = event('popup.opened')
     assert popup['url']==url+'index.html' and not popup['visible']
     call('preview_close',tabId=popup['tabId'])
-    call('preview_set_cookies',cookies={'bnk_test_theme':'dark'})
-    assert evaluate('document.cookie')=='bnk_test_theme=dark'
+    call('preview_set_cookies',cookies={'dormer_test_theme':'dark'})
+    assert evaluate('document.cookie')=='dormer_test_theme=dark'
     call('preview_set_cookies',cookies={'other':'light'},fail=True)
     evaluate('(document.body.style.height="4000px",addEventListener("wheel",e=>window.wheel=e.isTrusted),true)')
     assert act('scroll',deltaY=120)['dispatch']=='responder'
@@ -135,7 +135,7 @@ def concurrent(url, barrier):
             args = dict(name='preview_open',arguments=dict(url=url+'gate',tabId=str(i)))
             request = dict(id=i,v=2,**args) if mode=='session' else dict(jsonrpc='2.0',method='tools/call',id=i,params=args)
             requests.append(json.dumps(request))
-        replies = subprocess.check_output(['build/bnk',mode],text=True,input='\n'.join(requests)+'\n',timeout=20)
+        replies = subprocess.check_output(['build/dormer',mode],text=True,input='\n'.join(requests)+'\n',timeout=20)
         assert not barrier.broken
         results = [json.loads(line) for line in replies.splitlines()]
         assert sorted(r['id'] for r in results)==list(range(5))
@@ -154,7 +154,7 @@ def ordering():
                 dict(name='preview_close')]
     def run(commands):
         lines = ''.join(json.dumps(r)+'\n' for r in commands)
-        output = subprocess.check_output(['build/bnk','session'],text=True,input=lines,timeout=15)
+        output = subprocess.check_output(['build/dormer','session'],text=True,input=lines,timeout=15)
         return [json.loads(line) for line in output.splitlines()]
     def check(results):
         opened, rejected, value, closed = results

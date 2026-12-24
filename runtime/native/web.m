@@ -7,20 +7,20 @@ void Append(NSMutableArray *events, id entry) {
     [events addObject:entry];
 }
 
-static NSMutableDictionary<NSString *,BNKTab *> *tabs;
+static NSMutableDictionary<NSString *,DMRTab *> *tabs;
 // Reservations live on the main thread so pending opens and forks count too.
 static NSMutableSet<NSString *> *sceneTabs;
 // The borrowed WKWebView ABI remains separate. Scene draws only when requested
 // by an embedded host, from the same frame used by scene_query.
-extern IOSurfaceRef bnk_scene_copy_surface(const uint8_t *key, size_t len, uint8_t *stamp) CF_RETURNS_RETAINED;
-@interface BNKSceneView : NSView {
+extern IOSurfaceRef dormer_scene_copy_surface(const uint8_t *key, size_t len, uint8_t *stamp) CF_RETURNS_RETAINED;
+@interface DMRSceneView : NSView {
     @public uint8_t stamp[64];
 }
 @property(copy) NSString *tabId;
 @property NSSize viewport;
 @end
 
-@implementation BNKSceneView
+@implementation DMRSceneView
 - (BOOL)isFlipped { return YES; }
 - (void)mouseDown:(NSEvent *)event {
     if (!self.tabId || NSIsEmptyRect(self.bounds)) return;
@@ -32,11 +32,11 @@ extern IOSurfaceRef bnk_scene_copy_surface(const uint8_t *key, size_t len, uint8
 }
 @end
 
-static NSMutableDictionary<NSString *,BNKSceneView *> *sceneViews;
+static NSMutableDictionary<NSString *,DMRSceneView *> *sceneViews;
 
-static BOOL UpdateSceneView(BNKSceneView *view, NSString *key) {
+static BOOL UpdateSceneView(DMRSceneView *view, NSString *key) {
     NSData *data = [key dataUsingEncoding:NSUTF8StringEncoding];
-    IOSurfaceRef surface = bnk_scene_copy_surface(data.bytes,data.length,view->stamp);
+    IOSurfaceRef surface = dormer_scene_copy_surface(data.bytes,data.length,view->stamp);
     if (!surface) return NO;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -51,15 +51,15 @@ static BOOL UpdateSceneView(BNKSceneView *view, NSString *key) {
     return YES;
 }
 
-uint64_t bnk_host_scene_view(const void *bytes, size_t length) {
+uint64_t dormer_host_scene_view(const void *bytes, size_t length) {
     @autoreleasepool {
         if (Streaming() || !NSThread.isMainThread) return 0;
         NSString *key = Text(bytes,length);
         if (!key || ![sceneTabs containsObject:key]) return 0;
         if (!sceneViews) sceneViews = [NSMutableDictionary dictionary];
-        BNKSceneView *view = sceneViews[key];
+        DMRSceneView *view = sceneViews[key];
         if (!view) {
-            view = [[BNKSceneView alloc] initWithFrame:NSZeroRect];
+            view = [[DMRSceneView alloc] initWithFrame:NSZeroRect];
             view.tabId = key;
             view.wantsLayer = YES;
             if (!UpdateSceneView(view,key)) return 0;
@@ -69,7 +69,7 @@ uint64_t bnk_host_scene_view(const void *bytes, size_t length) {
     }
 }
 
-static BOOL BNKCanAddTab(NSString *key) {
+static BOOL DMRCanAddTab(NSString *key) {
     return !tabs[key] && ![sceneTabs containsObject:key] && tabs.count + sceneTabs.count < 32;
 }
 
@@ -96,13 +96,13 @@ void DispatchScene(NSString *name, Object args, Reply done) {
     NSString *key = args[@"tabId"] ?: @"default";
     NSString *newKey = [name isEqual:@"preview_open"] ? key : args[@"newTabId"];
     if (newKey) {
-        if (!BNKCanAddTab(newKey)) return done(Failure(@"Duplicate tab or tab limit reached"));
+        if (!DMRCanAddTab(newKey)) return done(Failure(@"Duplicate tab or tab limit reached"));
         if (!sceneTabs) sceneTabs = [NSMutableSet set];
         [sceneTabs addObject:newKey];
     }
     SceneSubmit(^Object { return SceneRustCall(name,args); }, ^(Object result) {
         if (newKey && (result[@"error"] || result[@"fallback"])) [sceneTabs removeObject:newKey];
-        BNKSceneView *view = sceneViews[key];
+        DMRSceneView *view = sceneViews[key];
         if ([name isEqual:@"preview_close"] && result[@"closed"]) {
             [sceneTabs removeObject:key];
             view.tabId = nil;
@@ -116,10 +116,10 @@ void DispatchScene(NSString *name, Object args, Reply done) {
     });
 }
 
-NSView *BNKView(NSString *tab) { return tabs[tab ?: @"default"].web; }
-BNKTab *BNKTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
+NSView *DMRView(NSString *tab) { return tabs[tab ?: @"default"].web; }
+DMRTab *DMRTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
 
-@implementation BNKTab
+@implementation DMRTab
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (!message.frameInfo.isMainFrame) return;
     id body = message.body ?: NSNull.null;
@@ -142,7 +142,7 @@ BNKTab *BNKTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
 }
 - (void)dispose {
     ForgetWKScenes(_key);
-    BNKCancelTransfers(self);
+    DMRCancelTransfers(self);
     [_web stopLoading];
     [_web.configuration.userContentController removeAllScriptMessageHandlers];
     _web.navigationDelegate = nil;
@@ -166,8 +166,8 @@ Reply Deadline(double seconds, Reply done) {
     return finish;
 }
 
-static BNKTab *NewTab(NSString *key) {
-    BNKTab *tab = [BNKTab new];
+static DMRTab *NewTab(NSString *key) {
+    DMRTab *tab = [DMRTab new];
     tab.key = key;
     tab.console = [NSMutableArray array];
     tab.messages = [NSMutableArray array];
@@ -178,7 +178,7 @@ static BNKTab *NewTab(NSString *key) {
     return tab;
 }
 
-static void Configure(BNKTab *tab, WKWebViewConfiguration *config, NSRect rect, NSString *hook) {
+static void Configure(DMRTab *tab, WKWebViewConfiguration *config, NSRect rect, NSString *hook) {
     WKUserContentController *controller = config.userContentController;
     if (tab.local) [controller addScriptMessageHandler:tab name:@"native"];
     [controller addScriptMessageHandler:tab name:@"diagnostics"];
@@ -189,10 +189,10 @@ static void Configure(BNKTab *tab, WKWebViewConfiguration *config, NSRect rect, 
     tabs[tab.key] = tab;
 }
 
-void Popup(BNKTab *parent, NSURL *url) {
+void Popup(DMRTab *parent, NSURL *url) {
     if (!parent.popups || parent.local || !Permitted(url,parent.origin,NO)) return;
-    BNKTab *child = NewTab(NSUUID.UUID.UUIDString);
-    if (!BNKCanAddTab(child.key)) return;
+    DMRTab *child = NewTab(NSUUID.UUID.UUIDString);
+    if (!DMRCanAddTab(child.key)) return;
     child.origin = parent.origin;
     child.persistent = parent.persistent;
     WKWebViewConfiguration *config = parent.web.configuration;
@@ -208,7 +208,7 @@ void Popup(BNKTab *parent, NSURL *url) {
 static void OpenWK(NSString *key, Object args, NSString *hook, double timeout, Object fallback, Reply done);
 
 static void Open(NSString *key, Object args, NSString *hook, double timeout, Reply done) {
-    if (!BNKCanAddTab(key)) return done(Failure(@"Duplicate tab or tab limit reached"));
+    if (!DMRCanAddTab(key)) return done(Failure(@"Duplicate tab or tab limit reached"));
     NSURL *url = [NSURL URLWithString:args[@"url"]];
     NSString *root = args[@"root"];
     if (!Permitted(url,nil,root != nil)) return done(Failure(@"Expected HTTP(S), about:blank or kit://app/ with root"));
@@ -253,7 +253,7 @@ static void OpenWK(NSString *key, Object args, NSString *hook, double timeout, O
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     config.websiteDataStore = store;
-    BNKTab *tab = NewTab(key);
+    DMRTab *tab = NewTab(key);
     tab.backend = @"wk";
     tab.clockMode = @"live";
     if (fallback) {
@@ -314,7 +314,7 @@ void WebCall(NSString *name, Object args, NSString *script, Reply done) {
     if (!tabs) tabs = [NSMutableDictionary dictionary];
     NSString *key = args[@"tabId"] ?: @"default";
     if (!key.length || key.length > 128) return done(Failure(@"Invalid tab ID"));
-    BNKTab *tab = tabs[key];
+    DMRTab *tab = tabs[key];
     double timeout = [args[@"timeoutMs"] ?: @15000 doubleValue] / 1000;
     if ([name isEqual:@"preview_open"]) return Open(key,args,script,timeout,done);
     if (!tab) return DispatchScene(name,args,done);

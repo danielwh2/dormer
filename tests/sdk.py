@@ -22,16 +22,16 @@ def png_size(data):
 
 def check_scene(package):
     # Exercise the shipped module map and its link directives, including Rust.
-    root = package/'CBloodNativeKit.xcframework/macos-arm64'
+    root = package/'CDormer.xcframework/macos-arm64'
     source = Path(__file__).resolve().with_name('abi.c')
     run(package, 'clang', '-Wall', '-Wextra', '-Werror', '-fmodules', '-fmodules-cache-path=modules',
-        source, '-I', root/'Headers', root/'libCBloodNativeKit.a', '-o', 'scene-abi')
+        source, '-I', root/'Headers', root/'libCDormer.a', '-o', 'scene-abi')
     assert 'Scene C ABI passed' in run(package, './scene-abi')
 
 
 def check_python(package, url, output, catalog):
     sys.path.insert(0, str(package / 'python'))
-    from blood_native_kit import KitError, Session
+    from dormer import KitError, Session
     with Session() as kit:
         assert kit.tools() == catalog
         with kit.prepare(width=640, height=360) as tab:
@@ -64,9 +64,9 @@ def check_mcp(package, catalog, output):
     lines = [json.dumps(dict(jsonrpc='2.0', id=i, method=method, params=params))
              for i, (method, params) in enumerate(calls, 1)]
     lines.insert(1, '{"jsonrpc":"2.0","method":"notifications/initialized"}')
-    replies = run(package, 'bin/bnk', 'mcp', input='\n'.join(lines) + '\n')
+    replies = run(package, 'bin/dormer', 'mcp', input='\n'.join(lines) + '\n')
     init, tools, probe = [json.loads(line)['result'] for line in replies.splitlines()]
-    assert init['serverInfo']['name'] == 'blood-native-kit'
+    assert init['serverInfo']['name'] == 'dormer'
     assert tools['tools'] == catalog
     assert not probe.get('isError')
     info = probe['structuredContent']
@@ -75,10 +75,10 @@ def check_mcp(package, catalog, output):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='bnk sdk ') as directory:
+    with tempfile.TemporaryDirectory(prefix='dormer sdk ') as directory:
         tmp = Path(directory).resolve()
         run(tmp, 'ditto', '-x', '-k', Path(sys.argv[1]).resolve(), tmp)
-        package = tmp / 'BloodNativeKit'
+        package = tmp / 'Dormer'
         # Panic locations and Mach-O debug maps must not identify the builder.
         for product in package.rglob('*'):
             if product.is_file():
@@ -88,7 +88,7 @@ def main():
         public.mkdir()
         (public / 'index.html').write_text('<title>SDK</title><p>fixture</p>')
         catalog = json.loads((package / 'tools.json').read_text())
-        assert catalog == json.loads(run(package, 'bin/bnk', 'list'))
+        assert catalog == json.loads(run(package, 'bin/dormer', 'list'))
         declarations = (package / 'lib/index.d.mts').read_text()
         names = {tool['name'] for tool in catalog}
         assert len(names) == len(catalog)
@@ -98,7 +98,7 @@ def main():
                       for name in re.findall(r'`([^`]+)`', line.split('|')[1])}
         assert documented == names, documented ^ names
         run(package, 'clang', '-Wall', '-Wextra', '-Werror', 'examples/catalog.c',
-            '-Iinclude', '-Llib', '-lbnk', '-Wl,-rpath,@loader_path/lib', '-o', 'catalog')
+            '-Iinclude', '-Llib', '-ldormer', '-Wl,-rpath,@loader_path/lib', '-o', 'catalog')
         assert json.loads(run(package, './catalog')) == catalog
         check_scene(package)
         output = tmp / 'web capture.png'

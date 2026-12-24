@@ -1,4 +1,4 @@
-"""Focused static Web Platform Tests. Requires the pinned checkout and a built macOS kit."""
+"""Focused static Web Platform Tests. Requires the pinned checkout and a built macOS Dormer."""
 import argparse
 import base64
 import hashlib
@@ -61,8 +61,8 @@ def run(checkout):
                     assert target.count(bytes((0,128,0,255))) == 200*200
                     references[filename] = target
                 results[path] = render(html) == references[filename]
-    return dict(revision=REVISION, renderer=os.environ.get('BNK_SCENE_RENDERER','default'),
-                dylib_sha256=hashlib.sha256((ROOT/'build/libbnk.dylib').read_bytes()).hexdigest(),
+    return dict(revision=REVISION, renderer=os.environ.get('DORMER_SCENE_RENDERER','default'),
+                dylib_sha256=hashlib.sha256((ROOT/'build/libdormer.dylib').read_bytes()).hexdigest(),
                 reference_rgba_sha256={k:hashlib.sha256(v).hexdigest() for k,v in references.items()},
                 passed=sum(results.values()), total=len(results), matches=results)
 

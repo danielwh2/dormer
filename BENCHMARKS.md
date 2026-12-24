@@ -4,7 +4,7 @@ The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.
 
 ## Reproduce
 
-Run `make phase1` in a logged-in Apple Silicon desktop session. It runs `make verify`, then the [benchmark suite](bench/run.py). Use `make bench` for measurements alone. The runner needs FFmpeg, FFprobe, Chromium headless shell and Electron. Set `CHROME` and `ELECTRON` or use the local Playwright and Electron caches. Set `BNK_RENDER_DIR` to an existing directory for temporary video files. The runner replaces the current JSON receipts after the checks pass.
+Run `make phase1` in a logged-in Apple Silicon desktop session. It runs `make verify`, then the [benchmark suite](bench/run.py). Use `make bench` for measurements alone. The runner needs FFmpeg, FFprobe, Chromium headless shell and Electron. Set `CHROME` and `ELECTRON` or use the local Playwright and Electron caches. Set `DORMER_RENDER_DIR` to an existing directory for temporary video files. The runner replaces the current JSON receipts after the checks pass.
 
 ## Layout and design checks
 
@@ -29,7 +29,7 @@ Repeat times pool eight additional captures per trial. Scene may reuse the last 
 
 The three Scene launch-to-query samples were 16.578, 15.363, 16.698 ms, median 16.58 ms. These include process creation, open and a 60-node query. One tab used 5.57 MB before drawing and five tabs used 6.98 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
 
-Physical footprint comes from `/usr/bin/footprint`. The post-capture sample waits 250 ms and includes child processes plus newly observed WebKit helpers. Other WebKit clients can affect attribution. The standalone kit registers `WebKitDebugAcceleratedDrawingEnabled=false`, an undocumented preference that WebKit may ignore. Use `BNK_SYSTEM_DRAWING=1` to test system defaults.
+Physical footprint comes from `/usr/bin/footprint`. The post-capture sample waits 250 ms and includes child processes plus newly observed WebKit helpers. Other WebKit clients can affect attribution. Standalone Dormer registers `WebKitDebugAcceleratedDrawingEnabled=false`, an undocumented preference that WebKit may ignore. Use `DORMER_SYSTEM_DRAWING=1` to test system defaults.
 
 The five-page loopback barrier measured 101.46 MB in WebKit and 160.46 MB in Chromium. The separate launch, inspect, trusted click and capture workflow took 263.62 ms and 196.05 ms respectively. Scene input is synthetic and excluded from the trusted click comparison.
 
@@ -44,14 +44,14 @@ The [Scene check](bench/scene.py) changes the dashboard on every tick and hands 
 
 The file workflow uses a separate 12-second, 1280×720 H.264 fixture. Three trials alternate order. Timing includes process launch and file output. The primary timer waits for stdout EOF. The JSON retains separate polling samples for historical comparisons.
 
-| File operation | Kit, ms | FFmpeg, ms |
+| File operation | Dormer, ms | FFmpeg, ms |
 | --- | ---: | ---: |
 | One frame | 93.39 | 60.68 |
 | 12-frame sheet | 167.09 | 548.21 |
 | H.264 | 919.58 | 980.35 |
 | HEVC | 666.14 | 707.89 |
 
-The frame seek is at 6.5 s. The kit labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Hardware transcodes target 6 Mb/s and must produce 360 frames at 30 fps. Both encoders prioritize speed over quality: the kit by default, FFmpeg through `-prio_speed 1`. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
+The frame seek is at 6.5 s. Dormer labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Hardware transcodes target 6 Mb/s and must produce 360 frames at 30 fps. Both encoders prioritize speed over quality: Dormer by default, FFmpeg through `-prio_speed 1`. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
 
 ## Metal build
 

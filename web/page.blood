@@ -30,7 +30,7 @@ pub fn script(name: str) -> str {
                 try { return sendRequest.apply(this,args); }
                 catch (e) { this.removeEventListener('loadend',end); end(); throw e; }
               };
-              Object.defineProperty(window,'__bnkIdle',{get:()=>!active && performance.now()-changed>=300});
+              Object.defineProperty(window,'__dormerIdle',{get:()=>!active && performance.now()-changed>=300});
               addEventListener('error', e => send('error', [e.message]));
               addEventListener('unhandledrejection', e => send('error', [e.reason]));
             })();
@@ -42,7 +42,7 @@ pub fn script(name: str) -> str {
             if (condition==='text') return document.body?.innerText.includes(value) || false;
             if (condition==='url') return location.href.includes(value);
             if (condition!=='network_idle') throw Error('Invalid wait condition');
-            return document.readyState==='complete' && window.__bnkIdle===true &&
+            return document.readyState==='complete' && window.__dormerIdle===true &&
               performance.getEntriesByType('resource').every(r=>performance.now()-r.responseEnd>=300);
         "#,
         "preview_snapshot" => r#"
@@ -119,7 +119,7 @@ pub fn script(name: str) -> str {
               const waitForMouseUp = action==='click' || action==='double_click';
               if (waitForMouseUp) {
                 const doc = el.ownerDocument;
-                globalThis.bnkMouseUp = new Promise(resolve=>{
+                globalThis.dormerMouseUp = new Promise(resolve=>{
                   function finish() {
                     doc.removeEventListener('mouseup',released,true);
                     clearTimeout(timer);

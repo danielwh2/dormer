@@ -1,13 +1,13 @@
-# Working on Blood Native Kit
+# Working on Dormer
 
 ## Find the right API
 
-- For a consumer, start with the [SDK quickstart and result fields](sdk/README.md). Use Swift for an AppKit child view, a `bnk session` process for terminal apps and `bnk mcp` for an agent. The [embedding guide](INTEGRATION.md) covers the C buffer contract and host responsibilities.
-- For the exact accepted arguments, run `make` then `build/bnk list`. The packaged `tools.json` and MCP `tools/list` use that same catalog. Cross-field rules live in `web/page.blood`, `scene/tools.blood` and `media/tools.blood`.
+- For a consumer, start with the [SDK quickstart and result fields](sdk/README.md). Use Swift for an AppKit child view, a `dormer session` process for terminal apps and `dormer mcp` for an agent. The [embedding guide](INTEGRATION.md) covers the C buffer contract and host responsibilities.
+- For the exact accepted arguments, run `make` then `build/dormer list`. The packaged `tools.json` and MCP `tools/list` use that same catalog. Cross-field rules live in `web/page.blood`, `scene/tools.blood` and `media/tools.blood`.
 - For a quick offline check, pipe these lines to one process. Expect a status object, `{"value":42}` and a close acknowledgement.
 
 ```sh
-build/bnk session <<'JSONL'
+build/dormer session <<'JSONL'
 {"name":"preview_open","arguments":{"url":"about:blank"}}
 {"name":"preview_evaluate","arguments":{"expression":"6*7"}}
 {"name":"preview_close"}
@@ -48,7 +48,7 @@ Give the domain a Blood package with `tools()` and `validate()`. List it in `wor
 
 ## Preserve runtime behavior
 
-- Serialize direct calls on the idle macOS main thread. If a buffer is short, drain the response with `bnk_read` before issuing another command. Retrying a write or click can repeat its effects.
+- Serialize direct calls on the idle macOS main thread. If a buffer is short, drain the response with `dormer_read` before issuing another command. Retrying a write or click can repeat its effects.
 - Retain a tab while its borrowed view is attached. Close it deterministically. Keep local IPC restricted to the trusted local main frame, and test origin locks, range bounds and symlinks when changing navigation or assets.
 - Use one trusted client per stdio process. Send diagnostics to stderr. Keep per-request JSON on a single line. Keep legacy responses in order. Match v2 and MCP completions by ID. Use fixture directories and loopback URLs in tests. `tests/browser_v2.py` covers input trust, invisibility, file scopes, handoff and parallel load barriers.
 - Blood 0.0.19 requires `allow_ffi: true` on dependencies reaching native code. For the static Swift package the packager transfers final link flags to a Clang module in an isolated workspace copy. Check both static and dynamic consumers after link changes.

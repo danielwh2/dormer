@@ -7,7 +7,7 @@
   class URLSearchParams {
     constructor(input = '') {
       if (typeof input === 'string') {
-        const pairs = __bnkParams(input.replace(/^\?/, ''));
+        const pairs = __dormerParams(input.replace(/^\?/, ''));
         if (!pairs) throw new RangeError('Query exceeds URL limit');
         this.pairs = JSON.parse(pairs);
       } else {
@@ -40,7 +40,7 @@
 
   class URL {
     constructor(input, base) {
-      const data = __bnkURL(String(input), base == null ? null : String(base));
+      const data = __dormerURL(String(input), base == null ? null : String(base));
       if (!data) throw new TypeError('Invalid or oversized URL');
       const {href, search, hash, ...parts} = JSON.parse(data);
       Object.assign(this, parts);
@@ -121,14 +121,14 @@
 
   // The host still owns navigation. Only same-document state is kept here.
   let documentURL, current, entries, index;
-  globalThis.__bnkDocumentURL = url => {
+  globalThis.__dormerDocumentURL = url => {
     if (documentURL === url) return;
     documentURL = url;
     current = new URL(url);
     entries = [{href:current.href, state:null}];
     index = 0;
   };
-  globalThis.__bnkDocumentURL('about:blank');
+  globalThis.__dormerDocumentURL('about:blank');
   const location = {
     toString: () => current.href,
     reload() { throw Error('Page reload requires the host preview_reload command'); },
@@ -140,7 +140,7 @@
   function show(entry) {
     if (current.href === entry.href) return;
     current = new URL(entry.href);
-    globalThis.__bnkOps.push({op:'history', value:current.href});
+    globalThis.__dormerOps.push({op:'history', value:current.href});
   }
   function change(replace, state, url) {
     const href = url == null ? current.href : new URL(url, current).href;

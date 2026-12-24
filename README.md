@@ -1,8 +1,10 @@
-<h1 align="center">Blood Native Kit</h1>
+<h1 align="center">Dormer</h1>
 
 <p align="center">
-  <strong>WebKit views, deterministic local scenes and hardware media for macOS.</strong>
+  <strong>A deterministic rendering engine in Rust, with WebKit views and hardware media for macOS.</strong>
 </p>
+
+<p align="center">Formerly Blood Native Kit.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-2.0.0-18191b?style=flat-square&labelColor=26282d" alt="Version 2.0.0" />
@@ -45,7 +47,7 @@ flowchart LR
     M --> AV["AVFoundation · VideoToolbox · ImageIO"]
   end
 
-  subgraph Surfaces["5 Embeddable Surfaces (dist/BloodNativeKit)"]
+  subgraph Surfaces["5 Embeddable Surfaces (dist/Dormer)"]
     WK & CG & AV --> S1["SwiftPM XCFramework (AppKit · SwiftUI)"]
     WK & CG & AV --> S2["C ABI · Rust · GPUI NativeView"]
     WK & CG & AV --> S3["Node-API · TypeScript · Effect"]
@@ -85,7 +87,7 @@ try {
 **Swift (AppKit / SwiftUI embedded view)**
 
 ```swift
-import BloodNativeKit
+import Dormer
 
 let tab = try BrowserTab(url: url, lockOrigin: true)
 try tab.attach(to: container)
@@ -104,7 +106,7 @@ let view = unsafe { attach("default", window, cx)? }; // returns gpui::NativeVie
 ```json
 {
   "mcpServers": {
-    "native-kit": { "command": "/absolute/path/to/BloodNativeKit/bin/bnk", "args": ["mcp"] }
+    "dormer": { "command": "/absolute/path/to/Dormer/bin/dormer", "args": ["mcp"] }
   }
 }
 ```
@@ -112,7 +114,7 @@ let view = unsafe { attach("default", window, cx)? }; // returns gpui::NativeVie
 **Python (terminal / scripting)**
 
 ```python
-from blood_native_kit import Session
+from dormer import Session
 
 with Session() as kit, kit.prepare(width=800, height=450) as tab:
     tab.navigate('https://example.org/')
@@ -134,18 +136,18 @@ Scene loads trusted local HTML. WebKit, Chromium and Electron load the same byte
 
 ## Build from source
 
-Consumers using `dist/BloodNativeKit` need no Blood install. To build and verify from source on Apple Silicon (macOS 14+, Command Line Tools, [Blood](https://github.com/anomalyco/blood) 0.0.19, Swift 5.9+, Rust and Cargo (tested with 1.97.1), Python 3.9+, Node 24, FFmpeg):
+Consumers using `dist/Dormer` need no Blood install. To build and verify from source on Apple Silicon (macOS 14+, Command Line Tools, [Blood](https://github.com/anomalyco/blood) 0.0.19, Swift 5.9+, Rust and Cargo (tested with 1.97.1), Python 3.9+, Node 24, FFmpeg):
 
 ```sh
 make test-scene  # Offline Rust, Blood and C checks. Requires IOSurface access.
 make verify      # Also runs live browser, media and SDK integration checks.
-(cd dist && shasum -a 256 -c BloodNativeKit-macos-arm64.zip.sha256)
+(cd dist && shasum -a 256 -c Dormer-macos-arm64.zip.sha256)
 make phase1      # Full verification, layout comparisons and benchmark receipts.
 ```
 
 ### Additional checks
 
-- `make test-metal` exercises GPU rendering, native embedding and the layout comparison on a Metal-capable Mac. It needs the Chromium headless shell and FFmpeg. `make GPU=1 package` checks the Metal path and writes `dist/BloodNativeKit-Metal-macos-arm64.zip` alongside the default SDK. Set `BNK_SCENE_RENDERER=vello` in the application to select it. An ordinary build rejects Vello render requests. Run `make all` after a Metal build to restore the default CLI and library.
+- `make test-metal` exercises GPU rendering, native embedding and the layout comparison on a Metal-capable Mac. It needs the Chromium headless shell and FFmpeg. `make GPU=1 package` checks the Metal path and writes `dist/Dormer-Metal-macos-arm64.zip` alongside the default SDK. Set `DORMER_SCENE_RENDERER=vello` in the application to select it. An ordinary build rejects Vello render requests. Run `make all` after a Metal build to restore the default CLI and library.
 - `make test-react REACT_ROOT=/absolute/project` uses Bun and that project’s installed React and ReactDOM packages. Add `HEXI=1` and point to Hexi’s built web project to exercise its ComposerSurface and production stylesheet. The check compares labels, frame IDs and rendered pixels before and after a state update on a replay fork. Add `COMPARE=1` with `HEXI=1` for WebKit and Chromium geometry checks over loopback at 390 and 800 CSS px.
 - `make test-wpt WPT_ROOT=/absolute/wpt` compares 18 static pages with the upstream pixel references from the [pinned WPT revision](https://github.com/web-platform-tests/wpt/tree/9d0d0984abf180c02278efbafcf68a5be0b24a98). Use a checkout at that revision containing the flexbox, grid, positioning and reference tests under `css/`.
 - `make test-leaks` runs 64 direct fork and close cycles, then 32 streaming IOSurface cycles under macOS `leaks`.
@@ -154,11 +156,11 @@ make phase1      # Full verification, layout comparisons and benchmark receipts.
 ## Honest limits
 
 - The packaged SDK targets Apple Silicon with macOS 14+. WebKit needs a logged-in desktop session. Scene has limited DOM, CSS and locale coverage. Use trusted local files only.
-- Cookie writes (`preview_set_cookies`) are scoped to `bnk_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
+- Cookie writes (`preview_set_cookies`) are scoped to `dormer_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
 - In WebKit, clicks, double-clicks, key presses, wheel scrolls, and file uploads dispatch native OS responder events (`isTrusted === true`); `hover` (unless `native: true`), `right_click`, `type`, and `select_option` default to DOM events.
 - Background focus/visibility tests sample across actions rather than intercepting every WindowServer frame, so sub-millisecond transient flashes cannot be mathematically ruled out.
 - Snapshots read DOM and ARIA (including open Shadow DOM and same-origin iframes), not the OS accessibility tree or cross-origin iframes.
-- Standalone sessions register an undocumented WebKit drawing preference (`WebKitDebugAcceleratedDrawingEnabled=false`) for lower GPU RAM; pass `BNK_SYSTEM_DRAWING=1` for system defaults.
-- Direct C ABI and Node-API calls run synchronously on the main thread; use `Session` or `bin/bnk mcp` for non-blocking parallel work.
+- Standalone sessions register an undocumented WebKit drawing preference (`WebKitDebugAcceleratedDrawingEnabled=false`) for lower GPU RAM; pass `DORMER_SYSTEM_DRAWING=1` for system defaults.
+- Direct C ABI and Node-API calls run synchronously on the main thread; use `Session` or `bin/dormer mcp` for non-blocking parallel work.
 
 [SDK Guide](sdk/README.md) · [Host Integration](INTEGRATION.md) · [Contributor & Agent Guide](AGENTS.md) · [Benchmarks](BENCHMARKS.md)

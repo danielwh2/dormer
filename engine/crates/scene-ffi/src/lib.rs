@@ -21,7 +21,7 @@ fn store_error(msg: &str) {
 }
 
 #[no_mangle]
-pub extern "C" fn bnk_scene_abi_version() -> u32 {
+pub extern "C" fn dormer_scene_abi_version() -> u32 {
     1
 }
 
@@ -31,7 +31,7 @@ pub extern "C" fn bnk_scene_abi_version() -> u32 {
 /// For accepted lengths, non-null inputs must be readable for their specified lengths.
 /// A non-null output must be writable for `cap` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_call(
+pub unsafe extern "C" fn dormer_scene_call(
     name: *const u8,
     name_len: usize,
     args: *const u8,
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn bnk_scene_call(
 /// # Safety
 /// A non-null output must be writable for `cap` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_read(out: *mut u8, cap: usize) -> u64 {
+pub unsafe extern "C" fn dormer_scene_read(out: *mut u8, cap: usize) -> u64 {
     catch_unwind(|| {
         LAST_RESPONSE.with_borrow_mut(|data| {
             let len = data.len() as u64;
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn bnk_scene_read(out: *mut u8, cap: usize) -> u64 {
 /// # Safety
 /// Non-null outputs must be writable for `cap` bytes and one aligned `usize` respectively.
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_last_error(out: *mut u8, cap: usize, out_len: *mut usize) {
+pub unsafe extern "C" fn dormer_scene_last_error(out: *mut u8, cap: usize, out_len: *mut usize) {
     let _ = catch_unwind(|| {
         LAST_ERROR.with_borrow(|data| {
             let n = data.len().min(cap);
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn bnk_scene_last_error(out: *mut u8, cap: usize, out_len:
 /// initialized, writable bytes owned by this view. An unchanged frame returns null.
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_copy_surface(
+pub unsafe extern "C" fn dormer_scene_copy_surface(
     key: *const u8,
     len: usize,
     stamp: *mut u8,
@@ -184,7 +184,7 @@ thread_local! {
 /// The key must be readable for len bytes. The host owns one recording per thread.
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_record_begin(key: *const u8, len: usize, fps: u32) -> bool {
+pub unsafe extern "C" fn dormer_scene_record_begin(key: *const u8, len: usize, fps: u32) -> bool {
     catch_unwind(|| {
         if key.is_null() || !(1..=128).contains(&len) {
             return false;
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn bnk_scene_record_begin(key: *const u8, len: usize, fps:
 /// Transfer one retained IOSurface to the caller. No public handle is created.
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub extern "C" fn bnk_scene_record_next() -> *mut core::ffi::c_void {
+pub extern "C" fn dormer_scene_record_next() -> *mut core::ffi::c_void {
     let result = catch_unwind(|| {
         RECORDING.with_borrow_mut(|slot| {
             let frame = slot.as_mut().ok_or("No active recording")?.next_frame()?;
@@ -231,13 +231,13 @@ pub extern "C" fn bnk_scene_record_next() -> *mut core::ffi::c_void {
 
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub extern "C" fn bnk_scene_record_end() {
+pub extern "C" fn dormer_scene_record_end() {
     let _ = catch_unwind(|| RECORDING.set(None));
 }
 
 /// Claim a handle once on the rendering thread. Caller owns one CFRelease on success.
 #[no_mangle]
-pub extern "C" fn bnk_scene_take_iosurface(surface_id: u32) -> *mut core::ffi::c_void {
+pub extern "C" fn dormer_scene_take_iosurface(surface_id: u32) -> *mut core::ffi::c_void {
     catch_unwind(|| scene_gpu::take_iosurface_raw(surface_id)).unwrap_or(core::ptr::null_mut())
 }
 
@@ -249,7 +249,7 @@ mod tests {
     fn call(args: &[u8], out: &mut [u8]) -> u64 {
         let name = b"scene_has_tab";
         unsafe {
-            bnk_scene_call(
+            dormer_scene_call(
                 name.as_ptr(),
                 name.len(),
                 args.as_ptr(),
@@ -263,7 +263,7 @@ mod tests {
     fn error_len() -> usize {
         let mut len = 0;
         unsafe {
-            bnk_scene_last_error(null_mut(), 0, &mut len);
+            dormer_scene_last_error(null_mut(), 0, &mut len);
         }
         len
     }
@@ -281,14 +281,14 @@ mod tests {
         let required = call(b"{}", &mut []);
         let mut bytes = [0; 64];
         assert!(required > 1);
-        std::thread::spawn(|| assert_eq!(unsafe { bnk_scene_read(null_mut(), 0) }, 0))
+        std::thread::spawn(|| assert_eq!(unsafe { dormer_scene_read(null_mut(), 0) }, 0))
             .join()
             .unwrap();
         unsafe {
-            assert_eq!(bnk_scene_read(null_mut(), 0), required);
-            assert_eq!(bnk_scene_read(bytes.as_mut_ptr(), 1), required);
-            assert_eq!(bnk_scene_read(bytes.as_mut_ptr(), bytes.len()), required);
-            assert_eq!(bnk_scene_read(bytes.as_mut_ptr(), bytes.len()), 0);
+            assert_eq!(dormer_scene_read(null_mut(), 0), required);
+            assert_eq!(dormer_scene_read(bytes.as_mut_ptr(), 1), required);
+            assert_eq!(dormer_scene_read(bytes.as_mut_ptr(), bytes.len()), required);
+            assert_eq!(dormer_scene_read(bytes.as_mut_ptr(), bytes.len()), 0);
         }
         let reply: Value = serde_json::from_slice(&bytes[..required as usize]).unwrap();
         assert_eq!(reply["present"], false);
@@ -300,11 +300,11 @@ mod tests {
         assert_ne!(call(b"{}", &mut []), 0);
         assert_eq!(call(b"[", &mut []), 0);
         assert!(error_len() > 0);
-        assert_eq!(unsafe { bnk_scene_read(out.as_mut_ptr(), out.len()) }, 0);
+        assert_eq!(unsafe { dormer_scene_read(out.as_mut_ptr(), out.len()) }, 0);
         assert_ne!(call(b"{}", &mut []), 0);
         assert_eq!(error_len(), 0);
         assert_ne!(call(b"{}", &mut out), 0);
-        assert_eq!(unsafe { bnk_scene_read(out.as_mut_ptr(), out.len()) }, 0);
+        assert_eq!(unsafe { dormer_scene_read(out.as_mut_ptr(), out.len()) }, 0);
         assert_eq!(call(b"[]", &mut out), 0);
         assert!(error_len() > 0);
     }
@@ -312,17 +312,17 @@ mod tests {
     #[test]
     fn null_or_impossible_inputs_do_not_reach_the_engine() {
         unsafe {
-            assert_eq!(bnk_scene_call(null(), 0, null(), 0, null_mut(), 0), 0);
+            assert_eq!(dormer_scene_call(null(), 0, null(), 0, null_mut(), 0), 0);
             assert_eq!(
-                bnk_scene_call(b"x".as_ptr(), 1, null(), 1, null_mut(), 0),
+                dormer_scene_call(b"x".as_ptr(), 1, null(), 1, null_mut(), 0),
                 0
             );
             assert_eq!(
-                bnk_scene_call(b"x".as_ptr(), usize::MAX, null(), 0, null_mut(), 0),
+                dormer_scene_call(b"x".as_ptr(), usize::MAX, null(), 0, null_mut(), 0),
                 0
             );
             assert_eq!(
-                bnk_scene_call(
+                dormer_scene_call(
                     b"x".as_ptr(),
                     1,
                     b"{}".as_ptr(),

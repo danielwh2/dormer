@@ -185,7 +185,7 @@ def react(root):
                 call('preview_close',tabId='wk')
     assert all(max(r['wk'],r['chromium']) <= 1 for r in results.values()), results
     return dict(css_sha256=digest(root/'app.css'), bundle_sha256=digest(root/'counter.js'),
-                dylib_sha256=digest('build/libbnk.dylib'), max_css_px=results)
+                dylib_sha256=digest('build/libdormer.dylib'), max_css_px=results)
 
 
 def run(chrome_type):

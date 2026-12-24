@@ -2,11 +2,11 @@
 #import <QuartzCore/QuartzCore.h>
 #import <IOSurface/IOSurface.h>
 #include <assert.h>
-#include "bnk.h"
+#include "dormer.h"
 
 static void call(const char *name, const char *json) {
     uint8_t out[2048] = {0};
-    size_t n = bnk_call((const uint8_t *)name,strlen(name),(const uint8_t *)json,strlen(json),out,sizeof out);
+    size_t n = dormer_call((const uint8_t *)name,strlen(name),(const uint8_t *)json,strlen(json),out,sizeof out);
     assert(n && n < sizeof out && !strstr((const char *)out,"\"error\""));
 }
 
@@ -25,11 +25,11 @@ int main(void) {
         [NSApplication sharedApplication];
         assert(blood_thread_enter()==0);
         const uint8_t key[] = "demo";
-        assert(!bnk_scene_view(key,4));
+        assert(!dormer_scene_view(key,4));
         call("preview_open","{\"tabId\":\"demo\",\"backend\":\"scene\",\"clock\":\"manual\",\"url\":\"about:blank\",\"width\":220,\"height\":120}");
         call("preview_evaluate","{\"tabId\":\"demo\",\"expression\":\"document.body.style.background='red';setTimeout(()=>document.body.style.background='blue',40)\"}");
-        assert(!bnk_view(key,4));
-        NSView *view = (__bridge NSView *)(void *)(uintptr_t)bnk_scene_view(key,4);
+        assert(!dormer_view(key,4));
+        NSView *view = (__bridge NSView *)(void *)(uintptr_t)dormer_scene_view(key,4);
         assert(view && view.layer.contentsScale == 2);
         NSWindow *host = [[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless
                                                        backing:NSBackingStoreBuffered defer:NO];
@@ -45,7 +45,7 @@ int main(void) {
         call("preview_resize","{\"tabId\":\"demo\",\"width\":260,\"height\":120}");
         checkFrame(view,520,0);
         assert(NSEqualSizes(view.frame.size,NSMakeSize(260,120)));
-        assert((uintptr_t)(__bridge void *)view == bnk_scene_view(key,4));
+        assert((uintptr_t)(__bridge void *)view == dormer_scene_view(key,4));
         call("preview_evaluate","{\"tabId\":\"demo\",\"expression\":\"document.body.innerHTML='<button id=hit>Tap</button>'\"}");
         call("preview_evaluate","{\"tabId\":\"demo\",\"expression\":\"document.getElementById('hit').addEventListener('click',()=>document.body.style.background='red')\"}");
         [host.contentView displayIfNeeded];
@@ -57,7 +57,7 @@ int main(void) {
         [view mouseDown:press];
         checkFrame(view,520,2);
         call("preview_close","{\"tabId\":\"demo\"}");
-        assert(!view.superview && !view.layer.contents && !bnk_scene_view(key,4));
+        assert(!view.superview && !view.layer.contents && !dormer_scene_view(key,4));
         [host close];
         blood_thread_leave();
         puts("Native Scene view mount, clock, resize and close passed");

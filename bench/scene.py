@@ -21,23 +21,23 @@ article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac
 
 
 def binding():
-    kit = c.CDLL(str(ROOT/'build/libbnk.dylib'))
+    kit = c.CDLL(str(ROOT/'build/libdormer.dylib'))
     assert kit.blood_thread_enter() == 0
     kit.blood_thread_leave.restype = None
     atexit.register(kit.blood_thread_leave)
-    kit.bnk_call.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
-    kit.bnk_read.argtypes = [c.c_void_p, c.c_size_t]
-    kit.bnk_call.restype = kit.bnk_read.restype = c.c_uint64
+    kit.dormer_call.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
+    kit.dormer_read.argtypes = [c.c_void_p, c.c_size_t]
+    kit.dormer_call.restype = kit.dormer_read.restype = c.c_uint64
     buf = c.create_string_buffer(65536)
 
     def call(name, **args):
         op, body = name.encode(), json.dumps(args).encode()
-        n = kit.bnk_call(op, len(op), body, len(body), buf, len(buf))
+        n = kit.dormer_call(op, len(op), body, len(body), buf, len(buf))
         assert n, name
         out = buf
         if n > len(buf):
             out = c.create_string_buffer(n)
-            assert kit.bnk_read(out, n) == n
+            assert kit.dormer_read(out, n) == n
         result = json.loads(out[:n])
         assert 'error' not in result, (name, result)
         return result
@@ -94,7 +94,7 @@ def dashboard(call, root, output=None):
     assert frame == call('scene_query', selector='article')
     call('preview_close')
     return dict(transport='in-process C ABI', fixture_sha256=hashlib.sha256(PAGE.encode()).hexdigest(),
-                dylib_sha256=hashlib.sha256((ROOT/'build/libbnk.dylib').read_bytes()).hexdigest(),
+                dylib_sha256=hashlib.sha256((ROOT/'build/libdormer.dylib').read_bytes()).hexdigest(),
                 open_query_ms=query, first_render_ms=samples[0], repeat_ms=samples[1:],
                 repeat_median_ms=round(statistics.median(samples[1:]),3),
                 fresh_frame_ms=fresh, fresh_median_ms=round(statistics.median(fresh),3),

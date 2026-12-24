@@ -19,7 +19,7 @@ def run(*args):
 
 
 def cli(tool, **arguments):
-    return json.loads(run('build/bnk', tool, json.dumps(arguments)))
+    return json.loads(run('build/dormer', tool, json.dumps(arguments)))
 
 
 def center_gray(image):
@@ -32,7 +32,7 @@ def center_gray(image):
 
 class Server:
     def __enter__(self):
-        self.process = subprocess.Popen(['build/bnk', 'mcp'], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.process = subprocess.Popen(['build/dormer', 'mcp'], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
         self.process.stdin.write('bad\n')
         self.process.stdin.flush()
@@ -41,7 +41,7 @@ class Server:
         self.process.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         assert self.rpc('ping') == {}
         self.tools = {t['name'] for t in self.rpc('tools/list')['tools']}
-        assert self.tools == {t['name'] for t in json.loads(run('build/bnk', 'list'))}
+        assert self.tools == {t['name'] for t in json.loads(run('build/dormer', 'list'))}
         self.used = set()
         return self
 
@@ -213,7 +213,7 @@ def scene_concurrency():
         dict(v=2, id=3, name='preview_close', arguments=dict(tabId='local')),
         dict(v=2, id=4, name='preview_close', arguments=dict(tabId='web')),
     ]
-    output = subprocess.check_output(['build/bnk','session'], text=True,
+    output = subprocess.check_output(['build/dormer','session'], text=True,
                                      input=''.join(json.dumps(r)+'\n' for r in requests), timeout=10)
     wk, scene, *replies = map(json.loads, output.splitlines())
     assert wk['backend']=='wk' and scene['backend']=='scene'
@@ -223,7 +223,7 @@ def scene_concurrency():
     pending = [dict(name='preview_open',arguments=dict(backend='scene',url='about:blank',tabId=t)) for t in ('a','b')]
     pending.extend([dict(v=2,id=1,name='preview_wait_for',arguments=dict(condition='text',value='never',timeoutMs=300,tabId='a')),
                     dict(v=2,id=2,name='preview_status',arguments=dict(tabId='b'))])
-    lines = subprocess.check_output(['build/bnk','session'], text=True,
+    lines = subprocess.check_output(['build/dormer','session'], text=True,
                 input=''.join(json.dumps(r)+'\n' for r in pending),timeout=10)
     replies = [json.loads(line) for line in lines.splitlines()[2:]]
     assert [r['id'] for r in replies] == [2,1] and replies[1]['result']['code']=='timeout', replies
@@ -279,7 +279,7 @@ def movie_concurrency(tmp):
         dict(v=2,id=2,name='preview_status',arguments=dict(tabId='other')),
         dict(v=2,id=3,name='preview_close',arguments=dict(tabId='film')),
     ])
-    lines = subprocess.check_output(['build/bnk','session'], text=True,
+    lines = subprocess.check_output(['build/dormer','session'], text=True,
             input=''.join(json.dumps(r)+'\n' for r in requests),timeout=20)
     replies = [json.loads(line) for line in lines.splitlines()[2:]]
     assert [r['id'] for r in replies]==[2,1,3] and replies[1]['result'].get('frames')==90, replies

@@ -101,7 +101,7 @@ static NSData *EncodeRows(const uint8_t *pixels, size_t width, size_t height, si
 }
 
 // Rust owns the tightly packed RGBA input until this synchronous call returns.
-CFDataRef BNKScenePNG(const uint8_t *pixels, size_t width, size_t height) {
+CFDataRef DMRScenePNG(const uint8_t *pixels, size_t width, size_t height) {
     if (!width || width > 8192 || height < 64 || height > 8192 ||
         width * height < 262144 || width * height > 4000000) return NULL;
     @try {
@@ -111,7 +111,7 @@ CFDataRef BNKScenePNG(const uint8_t *pixels, size_t width, size_t height) {
     }
 }
 
-NSData *BNKSnapshotPNG(CGImageRef image) {
+NSData *DMRSnapshotPNG(CGImageRef image) {
     if (!image) return nil;
     size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
     size_t stride = CGImageGetBytesPerRow(image);

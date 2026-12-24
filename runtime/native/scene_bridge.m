@@ -1,22 +1,22 @@
 #import "tab.h"
 
-extern CFDataRef BNKScenePNG(const uint8_t *, size_t, size_t);
-extern void bnk_scene_set_png_encoder(CFDataRef (*encode)(const uint8_t *, size_t, size_t));
-extern uint32_t bnk_scene_abi_version(void);
-extern uint64_t bnk_scene_call(const uint8_t *name, size_t name_len,
-                               const uint8_t *args, size_t args_len,
-                               uint8_t *out, size_t cap);
-extern uint64_t bnk_scene_read(uint8_t *out, size_t cap);
+extern CFDataRef DMRScenePNG(const uint8_t *, size_t, size_t);
+extern void dormer_scene_set_png_encoder(CFDataRef (*encode)(const uint8_t *, size_t, size_t));
+extern uint32_t dormer_scene_abi_version(void);
+extern uint64_t dormer_scene_call(const uint8_t *name, size_t name_len,
+                                  const uint8_t *args, size_t args_len,
+                                  uint8_t *out, size_t cap);
+extern uint64_t dormer_scene_read(uint8_t *out, size_t cap);
 
-extern void bnk_scene_last_error(uint8_t *out, size_t cap, size_t *out_len);
+extern void dormer_scene_last_error(uint8_t *out, size_t cap, size_t *out_len);
 
 // A serial GCD queue can migrate between threads. Keep the QuickJS heap,
 // native response slots and unclaimed IOSurfaces on one thread per session.
-@interface BNKSceneThread : NSThread
+@interface DMRSceneThread : NSThread
 - (void)execute:(dispatch_block_t)operation;
 @end
 
-@implementation BNKSceneThread
+@implementation DMRSceneThread
 - (void)main {
     @autoreleasepool {
         NSRunLoop *loop = NSRunLoop.currentRunLoop;
@@ -29,13 +29,13 @@ extern void bnk_scene_last_error(uint8_t *out, size_t cap, size_t *out_len);
 - (void)execute:(dispatch_block_t)operation { operation(); }
 @end
 
-static BNKSceneThread *worker;
+static DMRSceneThread *worker;
 
 void SceneSubmit(Object (^operation)(void), Reply done) {
     if (!Streaming()) return done(operation());
     if (!worker) {
-        worker = [BNKSceneThread new];
-        worker.name = @"bnk.scene";
+        worker = [DMRSceneThread new];
+        worker.name = @"dormer.scene";
         worker.stackSize = 4 * 1024 * 1024;
         worker.qualityOfService = NSQualityOfServiceUserInitiated;
         [worker start];
@@ -56,9 +56,9 @@ void SceneShutdown(void) {
 }
 
 Object SceneRustCall(NSString *name, Object args) {
-    if (bnk_scene_abi_version() != 1) return Failure(@"Incompatible Scene ABI");
+    if (dormer_scene_abi_version() != 1) return Failure(@"Incompatible Scene ABI");
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ bnk_scene_set_png_encoder(BNKScenePNG); });
+    dispatch_once(&once, ^{ dormer_scene_set_png_encoder(DMRScenePNG); });
     // Match WebKit: save without output writes a fresh temporary PNG.
     if ([name isEqual:@"preview_snapshot"] && [args[@"save"] boolValue] && !args[@"output"]) {
         NSMutableDictionary *saved = [args mutableCopy];
@@ -70,16 +70,16 @@ Object SceneRustCall(NSString *name, Object args) {
     NSData *argData = [NSJSONSerialization dataWithJSONObject:args ?: @{} options:0 error:NULL];
     if (!nameData || !argData) return Failure(@"Failed to encode scene arguments");
     NSMutableData *buf = [NSMutableData dataWithLength:65536];
-    uint64_t needed = bnk_scene_call(nameData.bytes, nameData.length, argData.bytes, argData.length,
-                                     buf.mutableBytes, buf.length);
+    uint64_t needed = dormer_scene_call(nameData.bytes, nameData.length, argData.bytes, argData.length,
+                                        buf.mutableBytes, buf.length);
     if (!needed) {
         size_t length = 0;
-        bnk_scene_last_error(buf.mutableBytes, buf.length, &length);
+        dormer_scene_last_error(buf.mutableBytes, buf.length, &length);
         return Failure(length ? Text(buf.bytes, MIN(length,buf.length)) : @"Scene FFI call failed");
     }
     if (needed > buf.length) {
         buf.length = (NSUInteger)needed;
-        if (bnk_scene_read(buf.mutableBytes, buf.length) != needed)
+        if (dormer_scene_read(buf.mutableBytes, buf.length) != needed)
             return Failure(@"Scene FFI read failed");
     } else {
         buf.length = (NSUInteger)needed;
@@ -88,7 +88,7 @@ Object SceneRustCall(NSString *name, Object args) {
     // Rust JSON through once, including node arrays and base64 screenshots.
     if (![name isEqual:@"preview_wait_for"] && ![name isEqual:@"scene_can_open"] && ![name isEqual:@"preview_open"] &&
         ![name isEqual:@"tab_fork"] && ![name isEqual:@"preview_close"])
-        return @{@"bnkEncodedReply":buf};
+        return @{@"dormerEncodedReply":buf};
     id decoded = [NSJSONSerialization JSONObjectWithData:buf options:0 error:NULL];
     return [decoded isKindOfClass:NSDictionary.class] ? decoded : Failure(@"Invalid JSON from scene kernel");
 }
@@ -128,7 +128,7 @@ static NSString *const WKSceneScript = @
     "const inputRoles = {checkbox:'checkbox',radio:'radio',button:'button',submit:'button',range:'slider'};"
     "const nodes = [];"
     "const ids = new WeakMap();"
-    "const keys = globalThis.__bnkSceneKeys ||= {map:new WeakMap(), next:0};"
+    "const keys = globalThis.__dormerSceneKeys ||= {map:new WeakMap(), next:0};"
     "const walker = document.createTreeWalker(document, 1);"
     "let paintOrder = 0, budget = 20000;"
     "const vw = innerWidth, vh = innerHeight;"
@@ -240,10 +240,10 @@ static Object AuditFrame(Object frame, Object args, BOOL walkTruncated) {
              @"capability":@"wk_approx", @"issues":issues, @"skippedChecks":skipped};
 }
 
-static void QueryWK(BNKTab *tab, Object args, BOOL audit, Reply done) {
+static void QueryWK(DMRTab *tab, Object args, BOOL audit, Reply done) {
     PageScript(tab, WKSceneScript, args, YES, ^(Object res) {
         if (res[@"error"]) return done(res);
-        if (BNKTabForKey(tab.key) != tab) return done(Problem(@"unknown_tab", @"Closed WebKit tab"));
+        if (DMRTabForKey(tab.key) != tab) return done(Problem(@"unknown_tab", @"Closed WebKit tab"));
         Object value = res[@"value"];
         if (value[@"error"]) return done(Failure(value[@"error"]));
         NSString *sceneId = [NSString stringWithFormat:@"wk_%lu", (unsigned long)++wkFrameSeq];
@@ -280,7 +280,7 @@ void SceneCall(NSString *name, Object args, Reply done) {
         return DispatchScene(name, args, done);
     }
     NSString *key = args[@"tabId"] ?: @"default";
-    BNKTab *tab = BNKTabForKey(key);
+    DMRTab *tab = DMRTabForKey(key);
     if (!tab) {
         return DispatchScene(name, args, done);
     }

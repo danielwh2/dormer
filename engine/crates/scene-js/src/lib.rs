@@ -283,30 +283,30 @@ impl QuickJsEngine {
             use rquickjs::function::Func;
             #[cfg(target_os = "macos")]
             c.globals()
-                .set("__bnkDisplayName", Func::from(display_name))
+                .set("__dormerDisplayName", Func::from(display_name))
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkLocale", Func::from(parse_locale))
+                .set("__dormerLocale", Func::from(parse_locale))
                 .map_err(|e| e.to_string())?;
             c.globals()
                 .set(
-                    "__bnkLocation",
+                    "__dormerLocation",
                     Func::from(|stack: String| source_location(&stack).unwrap_or_default()),
                 )
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkGraphemes", Func::from(grapheme_widths))
+                .set("__dormerGraphemes", Func::from(grapheme_widths))
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkURL", Func::from(parse_url))
+                .set("__dormerURL", Func::from(parse_url))
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkParams", Func::from(parse_params))
+                .set("__dormerParams", Func::from(parse_params))
                 .map_err(|e| e.to_string())?;
             let used = used_random.clone();
             c.globals()
                 .set(
-                    "__bnkRandom",
+                    "__dormerRandom",
                     Func::from(move |len: u32| {
                         if len > 65536 {
                             return None;
@@ -321,10 +321,10 @@ impl QuickJsEngine {
                 )
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkEncode", Func::from(encode_utf8))
+                .set("__dormerEncode", Func::from(encode_utf8))
                 .map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkDecode", Func::from(decode_utf8))
+                .set("__dormerDecode", Func::from(decode_utf8))
                 .map_err(|e| e.to_string())?;
             c.eval::<(), _>(DOM_BOOTSTRAP)
                 .map_err(|e| format!("quickjs bootstrap: {e}"))
@@ -332,7 +332,7 @@ impl QuickJsEngine {
         rt.set_host_promise_rejection_tracker(Some(Box::new(|ctx, promise, reason, handled| {
             let result = ctx
                 .globals()
-                .get::<_, rquickjs::Function>("__bnkTrackRejection")
+                .get::<_, rquickjs::Function>("__dormerTrackRejection")
                 .and_then(|track| track.call::<_, ()>((promise, reason, handled)));
             if result.is_err() {
                 ctx.catch();
@@ -374,10 +374,12 @@ impl QuickJsEngine {
         self.budget.start(module.is_some());
         let result = self.ctx.with(|c| {
             let js_error = |error| describe_error(&c, error);
-            c.eval::<(), _>("globalThis.__bnkBegin()")
+            c.eval::<(), _>("globalThis.__dormerBegin()")
                 .map_err(js_error)?;
             let value: rquickjs::Value = if let Some((url, clock)) = module {
-                c.globals().set("__bnkClockMs", clock).map_err(js_error)?;
+                c.globals()
+                    .set("__dormerClockMs", clock)
+                    .map_err(js_error)?;
                 let entry = modules::declare(&c, url, script).map_err(js_error)?;
                 if Instant::now() >= self.budget.hard_stop.get() {
                     return Err("Module compilation timed out".into());
@@ -403,7 +405,7 @@ impl QuickJsEngine {
             } else {
                 value
             };
-            let drain: rquickjs::Function = c.globals().get("__bnkDrain").map_err(js_error)?;
+            let drain: rquickjs::Function = c.globals().get("__dormerDrain").map_err(js_error)?;
             let json_str: String = if tick {
                 drain.call((rquickjs::Null, value))
             } else {
@@ -497,14 +499,14 @@ impl JsEngine for QuickJsEngine {
         self.ctx.with(|c| {
             let query = rquickjs::Function::new(c.clone(), select).map_err(|e| e.to_string())?;
             c.globals()
-                .set("__bnkSelect", query)
+                .set("__dormerSelect", query)
                 .map_err(|e| e.to_string())
         })
     }
 
     fn script(&mut self, source: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
         self.run_drain(
-            &format!("globalThis.__bnkClockMs = {clock_ms};\n{source}\n;void 0"),
+            &format!("globalThis.__dormerClockMs = {clock_ms};\n{source}\n;void 0"),
             false,
         )
     }
@@ -524,7 +526,7 @@ impl JsEngine for QuickJsEngine {
                 .json_parse(bytes)
                 .map_err(js_error)
                 .map_err(|e| format!("metadata parse: {e}"))?;
-            let seed: rquickjs::Function = c.globals().get("__bnkSeed").map_err(js_error)?;
+            let seed: rquickjs::Function = c.globals().get("__dormerSeed").map_err(js_error)?;
             seed.call((url, title, nodes, clock_ms)).map_err(js_error)
         });
         result.map_err(|error| {
@@ -541,17 +543,17 @@ impl JsEngine for QuickJsEngine {
     fn eval(&mut self, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
         let code = serde_json::to_string(code).map_err(|e| e.to_string())?;
         self.run_drain(
-            &format!("globalThis.__bnkClockMs = {clock_ms}; __bnkEval({code})"),
+            &format!("globalThis.__dormerClockMs = {clock_ms}; __dormerEval({code})"),
             false,
         )
     }
 
     fn tick(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__bnkTick({clock_ms})"), true)
+        self.run_drain(&format!("globalThis.__dormerTick({clock_ms})"), true)
     }
 
     fn tick_timers(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__bnkTick({clock_ms}, false)"), true)
+        self.run_drain(&format!("globalThis.__dormerTick({clock_ms}, false)"), true)
     }
 
     fn dispatch_event(
@@ -565,7 +567,7 @@ impl JsEngine for QuickJsEngine {
         let ev = serde_json::to_string(event_type).unwrap_or_else(|_| "\"\"".into());
         let d = serde_json::to_string(detail).unwrap_or_else(|_| "{}".into());
         let code = format!(
-            "globalThis.__bnkClockMs = {clock_ms}; globalThis.__bnkDispatch({k}, {ev}, {d}); true"
+            "globalThis.__dormerClockMs = {clock_ms}; globalThis.__dormerDispatch({k}, {ev}, {d}); true"
         );
         self.run_drain(&code, false)
     }

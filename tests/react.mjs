@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 const app = resolve(process.argv[2] || '.');
 const project = createRequire(join(app, 'package.json'));
 const hexi = process.argv.includes('--hexi');
-const executable = fileURLToPath(new URL('../build/bnk', import.meta.url));
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'bnk-react-')));
+const executable = fileURLToPath(new URL('../build/dormer', import.meta.url));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'dormer-react-')));
 try {
   const source = join(root, 'source.js');
   const moduleId = name => JSON.stringify(project.resolve(name));

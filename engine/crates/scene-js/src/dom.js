@@ -1,12 +1,12 @@
 (() => {
-  globalThis.__bnkOps = [];
-  globalThis.__bnkConsole = [];
-  globalThis.__bnkClockMs = 0;
-  globalThis.__bnkSeq = 1;
-  globalThis.__bnkTimers = [];
-  globalThis.__bnkRaf = [];
-  globalThis.__bnkNodes = [];
-  globalThis.__bnkTitle = '';
+  globalThis.__dormerOps = [];
+  globalThis.__dormerConsole = [];
+  globalThis.__dormerClockMs = 0;
+  globalThis.__dormerSeq = 1;
+  globalThis.__dormerTimers = [];
+  globalThis.__dormerRaf = [];
+  globalThis.__dormerNodes = [];
+  globalThis.__dormerTitle = '';
 
   const NativeDate = Date;
   const proto = NativeDate.prototype;
@@ -65,15 +65,15 @@
   }
   SceneDate.prototype = NativeDate.prototype;
   SceneDate.prototype.constructor = SceneDate;
-  SceneDate.now = () => Math.floor(globalThis.__bnkClockMs);
+  SceneDate.now = () => Math.floor(globalThis.__dormerClockMs);
   SceneDate.parse = parse;
   SceneDate.UTC = NativeDate.UTC;
   globalThis.Date = SceneDate;
-  globalThis.performance = { now: () => globalThis.__bnkClockMs };
+  globalThis.performance = { now: () => globalThis.__dormerClockMs };
   // The deterministic locale is en-US. Reject formats outside this subset.
   class Locale {
     constructor(value) {
-      const data = __bnkLocale(String(value));
+      const data = __dormerLocale(String(value));
       if (!data) throw new RangeError('Invalid locale');
       Object.assign(this, JSON.parse(data));
       if (!this.region) delete this.region;
@@ -191,7 +191,7 @@
     resolvedOptions() { return {locale:this.locale, granularity:'grapheme'}; }
     segment(value) {
       const input = String(value);
-      const widths = __bnkGraphemes(input.toWellFormed());
+      const widths = __dormerGraphemes(input.toWellFormed());
       if (!widths) throw new RangeError('Segmentation exceeds 256 KiB');
       return {
         *[Symbol.iterator]() {
@@ -210,7 +210,7 @@
     }
   }
   globalThis.Intl = {getCanonicalLocales, Locale, NumberFormat, DateTimeFormat, Segmenter};
-  if (typeof __bnkDisplayName === 'function') {
+  if (typeof __dormerDisplayName === 'function') {
     Intl.DisplayNames = class DisplayNames {
       constructor(locales, {type, fallback = 'code'} = {}) {
         if (!['language','region','script','currency'].includes(type)) throw RangeError('Invalid display name type');
@@ -219,7 +219,7 @@
         this.fallback = fallback;
       }
       of(code) {
-        return __bnkDisplayName(this.locale, this.type, String(code)) ?? (this.fallback === 'code' ? String(code) : undefined);
+        return __dormerDisplayName(this.locale, this.type, String(code)) ?? (this.fallback === 'code' ? String(code) : undefined);
       }
     };
   }
@@ -230,7 +230,7 @@
         throw new TypeError('Expected an integer typed array');
       }
       if (view.byteLength > 65536) throw new RangeError('Random request exceeds 65536 bytes');
-      const bytes = __bnkRandom(view.byteLength);
+      const bytes = __dormerRandom(view.byteLength);
       if (!bytes) throw Error('System random source unavailable');
       new Uint8Array(view.buffer, view.byteOffset, view.byteLength).set(bytes);
       return view;
@@ -238,7 +238,7 @@
   };
   globalThis.TextEncoder = class TextEncoder {
     get encoding() { return 'utf-8'; }
-    encode(text = '') { return __bnkEncode(String(text).toWellFormed()); }
+    encode(text = '') { return __dormerEncode(String(text).toWellFormed()); }
     encodeInto(text, dest) {
       if (!(dest instanceof Uint8Array)) throw new TypeError('Expected Uint8Array');
       const bytes = this.encode(text);
@@ -246,7 +246,7 @@
       while (written && (bytes[written] & 192) === 128) written--;
       const prefix = bytes.subarray(0, written);
       dest.set(prefix);
-      return { read: __bnkDecode(prefix, true).length, written };
+      return { read: __dormerDecode(prefix, true).length, written };
     }
   };
   globalThis.TextDecoder = class TextDecoder {
@@ -263,7 +263,7 @@
       const bytes = ArrayBuffer.isView(input)
         ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
         : new Uint8Array(input);
-      const text = __bnkDecode(bytes, this.fatal);
+      const text = __dormerDecode(bytes, this.fatal);
       if (text === undefined) throw new TypeError('Invalid UTF-8 input');
       return this.ignoreBOM ? text : text.replace(/^\uFEFF/, '');
     }
@@ -277,7 +277,7 @@
   };
 
   // Only compilation may fall back to a statement body. Run the code exactly once.
-  globalThis.__bnkEval = source => {
+  globalThis.__dormerEval = source => {
     let fn;
     try { fn = new Function('return (\n' + source + '\n)'); }
     catch (e) {
@@ -288,7 +288,7 @@
   };
 
   const rejections = new Map();
-  Object.defineProperty(globalThis, '__bnkTrackRejection', {
+  Object.defineProperty(globalThis, '__dormerTrackRejection', {
     value(promise, reason, handled) {
       if (handled) rejections.delete(promise);
       else if (rejections.size < 32) rejections.set(promise, reason);
@@ -296,11 +296,11 @@
   });
   const emitConsole = (level, args) => {
     const text = args.map(a => {
-      if (a instanceof Error) return String(a).slice(0,256) + __bnkLocation(String(a.stack ?? ''));
+      if (a instanceof Error) return String(a).slice(0,256) + __dormerLocation(String(a.stack ?? ''));
       try { return typeof a === 'object' ? JSON.stringify(a) : String(a); }
       catch { return Object.prototype.toString.call(a); }
     }).join(' ').slice(0, 4096);
-    if (globalThis.__bnkConsole.length < 200) globalThis.__bnkConsole.push({ level, text });
+    if (globalThis.__dormerConsole.length < 200) globalThis.__dormerConsole.push({ level, text });
   };
   globalThis.console = {
     log: (...a) => emitConsole('log', a),
@@ -311,26 +311,26 @@
   };
 
   globalThis.setTimeout = (fn, delay = 0) => {
-    const id = globalThis.__bnkSeq++;
-    globalThis.__bnkTimers.push({ id, fn, at: globalThis.__bnkClockMs + Math.max(0, Number(delay) || 0), interval: null });
+    const id = globalThis.__dormerSeq++;
+    globalThis.__dormerTimers.push({ id, fn, at: globalThis.__dormerClockMs + Math.max(0, Number(delay) || 0), interval: null });
     return id;
   };
   globalThis.setInterval = (fn, delay = 0) => {
-    const id = globalThis.__bnkSeq++;
+    const id = globalThis.__dormerSeq++;
     const d = Math.max(1, Number(delay) || 1);
-    globalThis.__bnkTimers.push({ id, fn, at: globalThis.__bnkClockMs + d, interval: d });
+    globalThis.__dormerTimers.push({ id, fn, at: globalThis.__dormerClockMs + d, interval: d });
     return id;
   };
   globalThis.clearTimeout = globalThis.clearInterval = (id) => {
-    globalThis.__bnkTimers = globalThis.__bnkTimers.filter(t => t.id !== id);
+    globalThis.__dormerTimers = globalThis.__dormerTimers.filter(t => t.id !== id);
   };
   globalThis.requestAnimationFrame = (fn) => {
-    const id = globalThis.__bnkSeq++;
-    globalThis.__bnkRaf.push({ id, fn });
+    const id = globalThis.__dormerSeq++;
+    globalThis.__dormerRaf.push({ id, fn });
     return id;
   };
   globalThis.cancelAnimationFrame = (id) => {
-    globalThis.__bnkRaf = globalThis.__bnkRaf.filter(r => r.id !== id);
+    globalThis.__dormerRaf = globalThis.__dormerRaf.filter(r => r.id !== id);
   };
 
   function storage() {
@@ -639,7 +639,7 @@
       this.emit('set_text', {value: text});
     }
     emit(op, fields) {
-      if (this.key && this.isConnected) globalThis.__bnkOps.push({op, key: this.key, ...fields});
+      if (this.key && this.isConnected) globalThis.__dormerOps.push({op, key: this.key, ...fields});
     }
     toJSON() { return {}; }
   }
@@ -791,10 +791,10 @@
   }
 
   function queryAll(selector) {
-    const matches = globalThis.__bnkSelect(String(selector));
+    const matches = globalThis.__dormerSelect(String(selector));
     if (!matches) throw new SyntaxError('Unsupported selector');
     const ids = new Set(matches);
-    return globalThis.__bnkNodes.filter(node => ids.has(node.domId));
+    return globalThis.__dormerNodes.filter(node => ids.has(node.domId));
   }
   class Document extends Node {
     constructor() { super(9); this.defaultView = globalThis; }
@@ -802,14 +802,14 @@
     get baseURI() { return this.location.href; }
     getElementsByTagName(tag) {
       tag = String(tag).toLowerCase();
-      return globalThis.__bnkNodes.filter(n => tag === '*' || n.localName === tag);
+      return globalThis.__dormerNodes.filter(n => tag === '*' || n.localName === tag);
     }
-    get title() { return globalThis.__bnkTitle; }
-    set title(v) { globalThis.__bnkTitle = String(v); globalThis.__bnkOps.push({ op:'set_title', value:String(v) }); }
-    get body() { return globalThis.__bnkNodes.find(n => n.localName === 'body') || null; }
-    get head() { return globalThis.__bnkNodes.find(n => n.localName === 'head') || null; }
-    get documentElement() { return globalThis.__bnkNodes.find(n => n.localName === 'html') || null; }
-    getElementById(id) { return globalThis.__bnkNodes.find(n => n.id === id) || null; }
+    get title() { return globalThis.__dormerTitle; }
+    set title(v) { globalThis.__dormerTitle = String(v); globalThis.__dormerOps.push({ op:'set_title', value:String(v) }); }
+    get body() { return globalThis.__dormerNodes.find(n => n.localName === 'body') || null; }
+    get head() { return globalThis.__dormerNodes.find(n => n.localName === 'head') || null; }
+    get documentElement() { return globalThis.__dormerNodes.find(n => n.localName === 'html') || null; }
+    getElementById(id) { return globalThis.__dormerNodes.find(n => n.id === id) || null; }
     querySelector(sel) { return queryAll(sel)[0] || null; }
     querySelectorAll(sel) { return queryAll(sel); }
     createElement(tag) {
@@ -846,10 +846,10 @@
     navigator: {userAgent:'Scene', platform:'', onLine:false},
   });
 
-  globalThis.__bnkSeed = (url, title, nodes, clockMs) => {
-    globalThis.__bnkDocumentURL(url);
-    globalThis.__bnkTitle = title;
-    globalThis.__bnkClockMs = clockMs;
+  globalThis.__dormerSeed = (url, title, nodes, clockMs) => {
+    globalThis.__dormerDocumentURL(url);
+    globalThis.__dormerTitle = title;
+    globalThis.__dormerClockMs = clockMs;
     const html = nodes.find(n => n.tag === 'html');
     modulePreload = !!html?.modulePreload;
     const viewport = html?.viewport;
@@ -885,7 +885,7 @@
     }
     document.childNodes = document._parts;
     document._parts = null;
-    globalThis.__bnkNodes = nodes;
+    globalThis.__dormerNodes = nodes;
     for (const el of nodes) {
       const parts = el._parts;
       el._parts = null;
@@ -908,18 +908,18 @@
       el.childNodes = parts;
     }
   };
-  globalThis.__bnkDispatch = (key, type, detail) => {
-    const target = globalThis.__bnkNodes.find(n => n.key === key);
+  globalThis.__dormerDispatch = (key, type, detail) => {
+    const target = globalThis.__dormerNodes.find(n => n.key === key);
     if (!target) throw Error('Stale event target');
     if (type === 'input') target.value = detail.value;
     fire(target, type, detail);
     if (type === 'input') fire(target, 'change', {isTrusted:detail.isTrusted});
   };
 
-  globalThis.__bnkTick = (nowMs, frame = true) => {
+  globalThis.__dormerTick = (nowMs, frame = true) => {
     let fired = 0;
     for (;;) {
-      const timers = globalThis.__bnkTimers;
+      const timers = globalThis.__dormerTimers;
       let next = -1;
       for (let i = 0; i < timers.length; i++) {
         if (timers[i].at <= nowMs && (next < 0 || timers[i].at < timers[next].at ||
@@ -928,14 +928,14 @@
       if (next < 0) break;
       if (++fired > 10000) throw RangeError('Timer budget exceeded');
       const t = timers[next];
-      globalThis.__bnkClockMs = t.at;
+      globalThis.__dormerClockMs = t.at;
       if (t.interval == null) timers.splice(next, 1);
       else t.at += t.interval;
       t.fn();
     }
-    globalThis.__bnkClockMs = nowMs;
+    globalThis.__dormerClockMs = nowMs;
     if (!frame) return fired;
-    const rafs = globalThis.__bnkRaf.splice(0);
+    const rafs = globalThis.__dormerRaf.splice(0);
     for (const r of rafs) {
       fired++;
       r.fn(nowMs);
@@ -943,13 +943,13 @@
     return fired;
   };
 
-  globalThis.__bnkBegin = () => {
+  globalThis.__dormerBegin = () => {
     rejections.clear();
-    globalThis.__bnkOps = [];
-    globalThis.__bnkConsole = [];
+    globalThis.__dormerOps = [];
+    globalThis.__dormerConsole = [];
     dirty.clear();
   };
-  globalThis.__bnkDrain = (value, fired) => {
+  globalThis.__dormerDrain = (value, fired) => {
     for (const reason of rejections.values()) emitConsole('error', ['Unhandled promise rejection', reason]);
     rejections.clear();
     for (const parent of dirty) {
@@ -959,9 +959,9 @@
       if (!p && parent.isConnected) parent.emit('set_inner_html', {value:parent.innerHTML});
     }
     dirty.clear();
-    const ops = globalThis.__bnkOps.splice(0);
-    const console = globalThis.__bnkConsole.splice(0);
-    const next_timer_ms = globalThis.__bnkTimers.reduce((at, timer) => Math.min(at, timer.at), Infinity);
+    const ops = globalThis.__dormerOps.splice(0);
+    const console = globalThis.__dormerConsole.splice(0);
+    const next_timer_ms = globalThis.__dormerTimers.reduce((at, timer) => Math.min(at, timer.at), Infinity);
     return JSON.stringify({ value: value === undefined ? null : value, ops, console, timers_fired: fired || 0, next_timer_ms });
   };
 })();

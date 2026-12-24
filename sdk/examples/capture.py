@@ -1,7 +1,7 @@
 """Run with PYTHONPATH=python python3 examples/capture.py URL OUTPUT.png."""
 from pathlib import Path
 import sys
-from blood_native_kit import Session
+from dormer import Session
 
 
 def main():

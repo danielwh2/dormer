@@ -1,6 +1,6 @@
 #import "tab.h"
 
-static Object Key(BNKTab *tab, Object args) {
+static Object Key(DMRTab *tab, Object args) {
     NSDictionary *keys = @{@"Enter":@[@36,@"\r"], @"Tab":@[@48,@"\t"], @"Escape":@[@53,@"\033"],
         @"ArrowLeft":@[@123,@"\uf702"], @"ArrowRight":@[@124,@"\uf703"],
         @"ArrowUp":@[@126,@"\uf700"], @"ArrowDown":@[@125,@"\uf701"], @"Space":@[@49,@" "]};
@@ -24,7 +24,7 @@ static Object Key(BNKTab *tab, Object args) {
     return @{@"value":@YES,@"dispatch":@"responder"};
 }
 
-static Object Pointer(BNKTab *tab, Object args, Object point) {
+static Object Pointer(DMRTab *tab, Object args, Object point) {
     NSString *action = args[@"action"];
     NSPoint p = NSMakePoint([point[@"x"] doubleValue],[point[@"y"] doubleValue]);
     if (!tab.web.isFlipped) p.y = NSHeight(tab.web.bounds)-p.y;
@@ -62,7 +62,7 @@ static Object Pointer(BNKTab *tab, Object args, Object point) {
     return @{@"value":@YES,@"dispatch":@"responder"};
 }
 
-void Input(BNKTab *tab, Object args, NSString *script, Reply done) {
+void Input(DMRTab *tab, Object args, NSString *script, Reply done) {
     NSString *action = args[@"action"];
     BOOL upload = [action isEqual:@"upload_file"];
     BOOL key = [action isEqual:@"press_key"];
@@ -101,7 +101,7 @@ void Input(BNKTab *tab, Object args, NSString *script, Reply done) {
         if (status[@"error"] || ![result[@"value"][@"waitForMouseUp"] boolValue]) return done(status);
         // WebKit can queue mouseUp behind a round trip to the renderer. A
         // navigation can also replace the isolated world during the click.
-        PageScript(tab,@"return await globalThis.bnkMouseUp",@{},YES,^(Object acknowledgement) {
+        PageScript(tab,@"return await globalThis.dormerMouseUp",@{},YES,^(Object acknowledgement) {
             (void)acknowledgement;
             done(status);
         });

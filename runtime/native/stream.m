@@ -48,7 +48,7 @@ static void Reader(void) {
 }
 
 static void Start(void) {
-    if (!getenv("BNK_SYSTEM_DRAWING")) {
+    if (!getenv("DORMER_SYSTEM_DRAWING")) {
         [NSUserDefaults.standardUserDefaults registerDefaults:@{@"WebKitDebugAcceleratedDrawingEnabled":@NO}];
     }
     incoming = [NSMutableArray array];
@@ -58,7 +58,7 @@ static void Start(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool { Reader(); } });
 }
 
-uint64_t bnk_host_begin(const void *bytes, size_t size) {
+uint64_t dormer_host_begin(const void *bytes, size_t size) {
     if (Streaming()) requestID = size ? [NSData dataWithBytes:bytes length:size] : [NSData dataWithBytes:"-" length:1];
     return 1;
 }
@@ -70,7 +70,7 @@ static void RunLane(NSString *key) {
     start();
 }
 
-void BNKEnqueue(NSString *domain, NSString *name, Object args, NSString *script) {
+void DMREnqueue(NSString *domain, NSString *name, Object args, NSString *script) {
     NSString *key;
     if (args[@"sceneTabId"]) {
         key = [@"tab:" stringByAppendingString:args[@"sceneTabId"]];
@@ -95,9 +95,9 @@ void BNKEnqueue(NSString *domain, NSString *name, Object args, NSString *script)
     if (lanes[key].count == 1) RunLane(key);
 }
 
-uint64_t bnk_host_ticket(void) { return ticket ? Store(ticket) : 0; }
+uint64_t dormer_host_ticket(void) { return ticket ? Store(ticket) : 0; }
 
-uint64_t bnk_host_line(void) {
+uint64_t dormer_host_line(void) {
     @autoreleasepool {
         if (!incoming) Start();
         ticket = nil;

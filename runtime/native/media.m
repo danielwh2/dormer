@@ -212,7 +212,7 @@ static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize di
     return output;
 }
 
-extern IOSurfaceRef bnk_scene_take_iosurface(uint32_t handle) CF_RETURNS_RETAINED;
+extern IOSurfaceRef dormer_scene_take_iosurface(uint32_t handle) CF_RETURNS_RETAINED;
 
 Object PrepareSceneFrames(Object args) {
     NSString *path = args[@"output"];
@@ -221,7 +221,7 @@ Object PrepareSceneFrames(Object args) {
     NSMutableArray *buffers = [NSMutableArray array];
     size_t width = 0, height = 0;
     for (NSNumber *handle in args[@"iosurfaceIds"]) {
-        IOSurfaceRef surface = bnk_scene_take_iosurface(handle.unsignedIntValue);
+        IOSurfaceRef surface = dormer_scene_take_iosurface(handle.unsignedIntValue);
         if (!surface) return Problem(@"unknown_surface", @"Expired or consumed Scene surface");
         CVPixelBufferRef buffer = NULL;
         CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
@@ -265,15 +265,15 @@ static NSString *FinishVideo(AVAssetWriter *writer) {
     return nil;
 }
 
-extern bool bnk_scene_record_begin(const uint8_t *, size_t, uint32_t);
-extern IOSurfaceRef bnk_scene_record_next(void) CF_RETURNS_RETAINED;
-extern void bnk_scene_record_end(void);
-extern void bnk_scene_last_error(uint8_t *, size_t, size_t *);
+extern bool dormer_scene_record_begin(const uint8_t *, size_t, uint32_t);
+extern IOSurfaceRef dormer_scene_record_next(void) CF_RETURNS_RETAINED;
+extern void dormer_scene_record_end(void);
+extern void dormer_scene_last_error(uint8_t *, size_t, size_t *);
 
 static NSString *RecordingError(void) {
     uint8_t bytes[1024];
     size_t length = 0;
-    bnk_scene_last_error(bytes,sizeof bytes,&length);
+    dormer_scene_last_error(bytes,sizeof bytes,&length);
     return length ? Text(bytes,MIN(length,sizeof bytes)) ?: @"Scene capture failed" : @"Scene capture failed";
 }
 
@@ -297,7 +297,7 @@ static Object OnSceneThread(Object (^operation)(void)) {
 }
 
 static Object NextSceneBuffer(void) {
-    IOSurfaceRef surface = bnk_scene_record_next();
+    IOSurfaceRef surface = dormer_scene_record_next();
     if (!surface) return Failure(RecordingError());
     CVPixelBufferRef buffer = NULL;
     CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
@@ -430,13 +430,13 @@ static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio
         if (args[@"sceneTabId"]) {
             NSData *key = [args[@"sceneTabId"] dataUsingEncoding:NSUTF8StringEncoding];
             Object opened = OnSceneThread(^Object {
-                if (!bnk_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue]))
+                if (!dormer_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue]))
                     return Failure(RecordingError());
                 return @{};
             });
             if (opened[@"error"]) return opened;
             @try { error = EncodeScene(args,temp); }
-            @finally { OnSceneThread(^Object { bnk_scene_record_end(); return @{}; }); }
+            @finally { OnSceneThread(^Object { dormer_scene_record_end(); return @{}; }); }
         } else {
             error = args[@"pixelBuffers"] ? EncodeScene(args,temp) : Encode(asset,track,audio,args,temp);
         }

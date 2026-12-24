@@ -15,7 +15,7 @@ enum Rasterizer {
 }
 
 fn selected_renderer() -> Result<Rasterizer, String> {
-    if std::env::var_os("BNK_SCENE_RENDERER").is_some_and(|s| s == "vello") {
+    if std::env::var_os("DORMER_SCENE_RENDERER").is_some_and(|s| s == "vello") {
         #[cfg(feature = "vello")]
         return Ok(Rasterizer::Vello);
         #[cfg(not(feature = "vello"))]
@@ -78,7 +78,7 @@ static ENCODER: std::sync::OnceLock<PngEncoder> = std::sync::OnceLock::new();
 /// synchronously returning an owned CFData or null to select the Rust fallback.
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn bnk_scene_set_png_encoder(encoder: Option<PngEncoder>) {
+pub unsafe extern "C" fn dormer_scene_set_png_encoder(encoder: Option<PngEncoder>) {
     if let Some(encode) = encoder {
         let _ = ENCODER.set(encode);
     }

@@ -14,8 +14,8 @@ SDK = Path(__file__).resolve().parent
 ROOT = SDK.parent
 BUILD = ROOT / 'build'
 DIST = ROOT / 'dist'
-NAME = 'BloodNativeKit'
-MODULE = 'CBloodNativeKit'
+NAME = 'Dormer'
+MODULE = 'CDormer'
 SLICE = 'macos-arm64'
 METAL = os.getenv('GPU') == '1'
 
@@ -34,7 +34,7 @@ def build_swift(package, work):
         if not match:
             raise ValueError(f'Expected {field} in runtime/package.blood')
         if directive:
-            links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]) if item != 'bnk_scene')
+            links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]) if item != 'dormer_scene')
         text = text[:match.start()] + text[match.end():]
     manifest.write_text(text)
 
@@ -42,7 +42,7 @@ def build_swift(package, work):
     library = bundle / SLICE / ('lib' + MODULE + '.a')
     headers = library.parent / 'Headers'
     headers.mkdir(parents=True)
-    header = headers / 'bnk.h'
+    header = headers / 'dormer.h'
     subprocess.run([os.environ.get('BLOOD', str(Path.home() / '.local/bin/blood')), 'build', 'kit.cabi',
                     '--release', '--emit', 'staticlib', '--emit-header', header, '-o', library], cwd=work, check=True)
     # Swift consumers get one self-contained archive, with no Cargo search path.
@@ -50,11 +50,11 @@ def build_swift(package, work):
     subprocess.run(['xcrun', 'strip', '-S', '-x', library], check=True)
     combined = work / library.name
     subprocess.run(['xcrun', 'libtool', '-static', '-no_warning_for_no_symbols', '-o', combined, library,
-                    ROOT / 'runtime/build/libbnk_scene.a'], check=True)
+                    ROOT / 'runtime/build/libdormer_scene.a'], check=True)
     combined.replace(library)
-    if header.read_bytes() != (BUILD / 'bnk.h').read_bytes():
+    if header.read_bytes() != (BUILD / 'dormer.h').read_bytes():
         raise ValueError('Static and dynamic Blood headers disagree')
-    module = [f'module {MODULE} {{', '    header "bnk.h"', '    export *', *links, '}']
+    module = [f'module {MODULE} {{', '    header "dormer.h"', '    export *', *links, '}']
     (headers / 'module.modulemap').write_text('\n'.join(module) + '\n')
     info = dict(CFBundlePackageType='XFWK', XCFrameworkFormatVersion='1.0', AvailableLibraries=[
         dict(LibraryIdentifier=SLICE, LibraryPath=library.name, HeadersPath='Headers',
@@ -77,7 +77,7 @@ def ts_type(schema):
 
 
 def declarations(catalog):
-    lines = ["// Generated from bnk list.",
+    lines = ["// Generated from dormer list.",
              "export function call(name: 'list'): Array<{name: string, description: string, inputSchema: object}>;"]
     async_calls = ['export class Session {', '  constructor(executable?: string);', '  close(): Promise<void>;']
     lines.extend([
@@ -115,18 +115,18 @@ def declarations(catalog):
 def assemble(package, work):
     build_swift(package, work)
     for target, source in {
-        'bin/bnk': BUILD / 'bnk', 'include/bnk.h': BUILD / 'bnk.h',
-        'lib/libbnk.dylib': BUILD / 'libbnk.dylib', 'lib/bnk.node': BUILD / 'bnk.node',
+        'bin/dormer': BUILD / 'dormer', 'include/dormer.h': BUILD / 'dormer.h',
+        'lib/libdormer.dylib': BUILD / 'libdormer.dylib', 'lib/dormer.node': BUILD / 'dormer.node',
         'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',
         'lib/index.mjs': BUILD / 'index.mjs', 'README.md': SDK / 'README.md',
-        'python/blood_native_kit.py': SDK / 'python/blood_native_kit.py',
+        'python/dormer.py': SDK / 'python/dormer.py',
     }.items():
         path = package / target
         path.parent.mkdir(exist_ok=True)
         shutil.copy2(source, path)
     shutil.copytree(SDK / 'examples', package / 'examples', dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('.build', '.swiftpm', '__pycache__', '.DS_Store'))
-    catalog = json.loads(subprocess.check_output([package / 'bin/bnk', 'list']))
+    catalog = json.loads(subprocess.check_output([package / 'bin/dormer', 'list']))
     (package / 'lib/index.d.mts').write_text(declarations(catalog))
     (package / 'tools.json').write_text(json.dumps(catalog, indent=2) + '\n')
 
@@ -143,7 +143,7 @@ def main():
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         checksum = archive.with_suffix('.zip.sha256')
         checksum.write_text(f'{digest}  {archive.name}\n')
-        env = dict(os.environ, BNK_SCENE_RENDERER='vello') if METAL else os.environ
+        env = dict(os.environ, DORMER_SCENE_RENDERER='vello') if METAL else os.environ
         subprocess.run([sys.executable, '-B', ROOT / 'tests/sdk.py', archive], env=env, check=True)
         # An optional Metal build must leave the installed default package intact.
         products = [archive, checksum] if METAL else [package, archive, checksum]

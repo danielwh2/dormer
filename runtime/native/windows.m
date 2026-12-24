@@ -1,6 +1,6 @@
 #import "tab.h"
 
-void Present(BNKTab *tab, BOOL offscreen) {
+void Present(DMRTab *tab, BOOL offscreen) {
     NSRect rect = tab.web.bounds;
     [tab.web removeFromSuperview];
     [tab.window orderOut:nil];
@@ -21,13 +21,13 @@ void Present(BNKTab *tab, BOOL offscreen) {
         window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
         [window orderBack:nil];
     } else {
-        window.title = @"Blood Native Kit";
+        window.title = @"Dormer";
         [window center];
         [window orderFront:nil];
     }
 }
 
-Object Handoff(BNKTab *tab, BOOL show) {
+Object Handoff(DMRTab *tab, BOOL show) {
     if (!tab.persistent) return Problem(@"policy",@"Handoff requires a persistent profile");
     if (!tab.window && tab.web.superview) return Failure(@"Detach the embedded view first");
     if (tab.handoff != show || (tab.window.visible && !tab.offscreen) != show) {

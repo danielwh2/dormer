@@ -1,4 +1,4 @@
-"""Synchronous, standard-library client for one isolated bnk session (Python 3.9+)."""
+"""Synchronous, standard-library client for one isolated dormer session (Python 3.9+)."""
 from __future__ import annotations
 
 import base64
@@ -22,7 +22,7 @@ class Session:
     """Own one child process. Calls are serialized and block until the runtime replies."""
 
     def __init__(self, executable: Optional[Union[str, Path]] = None):
-        self._binary = executable or Path(__file__).resolve().parents[1] / 'bin/bnk'
+        self._binary = executable or Path(__file__).resolve().parents[1] / 'bin/dormer'
         self._lock = Lock()
         self._process = subprocess.Popen([self._binary, 'session'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 

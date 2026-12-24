@@ -1932,7 +1932,7 @@ mod tests {
     fn root_stays_pinned_across_navigation_and_fork() {
         use std::{fs, os::unix::fs::symlink};
         let temp =
-            std::env::temp_dir().join(format!("bnk-root-{}-{}", std::process::id(), wall_ms()));
+            std::env::temp_dir().join(format!("dormer-root-{}-{}", std::process::id(), wall_ms()));
         fs::create_dir(&temp).unwrap();
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {

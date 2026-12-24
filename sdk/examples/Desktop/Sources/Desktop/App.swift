@@ -1,5 +1,5 @@
 import AppKit
-import BloodNativeKit
+import Dormer
 import SwiftUI
 
 @main
@@ -14,7 +14,7 @@ final class Desktop: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         tab = try BrowserTab(url: url)
         super.init()
-        window.title = "Blood Native Kit"
+        window.title = "Dormer"
         window.delegate = self
         try tab.attach(to: window.contentView!)
     }
@@ -42,7 +42,7 @@ final class Desktop: NSObject, NSWindowDelegate {
     }
 
     private func verify() throws {
-        let tools = try NativeKit.tools()
+        let tools = try DormerRuntime.tools()
         precondition(tools.contains { $0["name"] as? String == "film_frames" })
         precondition(tab.view?.superview === window.contentView)
         let result = try tab.call("preview_evaluate", ["expression": "6 * 7"])
@@ -59,13 +59,13 @@ final class Desktop: NSObject, NSWindowDelegate {
         do {
             _ = try tab.capturePNG()
             preconditionFailure("Closed tab accepted a capture")
-        } catch is NativeKitError {}
-        try NativeKit.call("preview_open", ["backend":"scene", "clock":"manual", "url":"about:blank"])
-        let scene = try NativeKit.sceneView()
+        } catch is DormerError {}
+        try DormerRuntime.call("preview_open", ["backend":"scene", "clock":"manual", "url":"about:blank"])
+        let scene = try DormerRuntime.sceneView()
         host.addSubview(scene)
-        try NativeKit.call("clock_step", ["mode":"manual", "frames":1])
+        try DormerRuntime.call("clock_step", ["mode":"manual", "frames":1])
         precondition(scene.superview === host && scene.layer?.contents != nil)
-        try NativeKit.call("preview_close")
+        try DormerRuntime.call("preview_close")
         precondition(scene.superview == nil && scene.layer?.contents == nil)
         print("Desktop embedding passed")
     }

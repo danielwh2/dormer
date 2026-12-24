@@ -14,7 +14,7 @@ def main():
     cycles = 32
     batch = operations*cycles + operations[:2] + [operations[2]]*32 + operations[3:]
     requests = ''.join(json.dumps(dict(name=name, arguments=args))+'\n' for name,args in batch)
-    result = subprocess.run(['leaks','--atExit','--','build/bnk','session'], input=requests,
+    result = subprocess.run(['leaks','--atExit','--','build/dormer','session'], input=requests,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, text=True)
     replies = []
     for line in result.stdout.splitlines():

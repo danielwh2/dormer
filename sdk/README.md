@@ -1,21 +1,21 @@
-# Blood Native Kit SDK
+# Dormer SDK
 
-Use the extracted `BloodNativeKit` folder on Apple Silicon, macOS 14+. The SDK includes its runtime. Consumers need no Blood compiler. WebKit requires a logged-in desktop session, including for offscreen capture. In the source repo, run `make package` and change into `dist/BloodNativeKit` before trying the commands below.
+Use the extracted `Dormer` folder on Apple Silicon, macOS 14+. The SDK includes its runtime. Consumers need no Blood compiler. WebKit requires a logged-in desktop session, including for offscreen capture. In the source repo, run `make package` and change into `dist/Dormer` before trying the commands below.
 
 | Host | Entry point | Lifetime |
 | --- | --- | --- |
-| AppKit or SwiftUI | Local Swift package `BloodNativeKit` | Retain one `BrowserTab` per view on the main actor |
-| Terminal UI or script | Python `Session` or `bin/bnk session` | One subprocess per independent session |
-| Agent | `bin/bnk mcp` | One stdio connection per trusted client |
+| AppKit or SwiftUI | Local Swift package `Dormer` | Retain one `BrowserTab` per view on the main actor |
+| Terminal UI or script | Python `Session` or `bin/dormer session` | One subprocess per independent session |
+| Agent | `bin/dormer mcp` | One stdio connection per trusted client |
 | Node or TypeScript | `lib/index.mjs` | Async `Session` per child or direct `call` on main thread |
-| C, Rust or another native host | `include/bnk.h` and `lib/libbnk.dylib` | One runtime per process, main-thread calls |
+| C, Rust or another native host | `include/dormer.h` and `lib/libdormer.dylib` | One runtime per process, main-thread calls |
 
 ## Discover and run
 
-`bin/bnk list` prints the same input schemas as `tools.json` and MCP `tools/list`. Send only the listed keys. Use a single command for a media job or keep a process open for a sequence. This offline example uses one tab and no network access.
+`bin/dormer list` prints the same input schemas as `tools.json` and MCP `tools/list`. Send only the listed keys. Use a single command for a media job or keep a process open for a sequence. This offline example uses one tab and no network access.
 
 ```sh
-bin/bnk session <<'JSONL'
+bin/dormer session <<'JSONL'
 {"name":"preview_open","arguments":{"url":"about:blank","tabId":"demo"}}
 {"name":"preview_evaluate","arguments":{"tabId":"demo","expression":"6 * 7"}}
 {"name":"preview_close","arguments":{"tabId":"demo"}}
@@ -35,7 +35,7 @@ Send `{"v":2,"id":7,"name":"preview_status","arguments":{"tabId":"demo"}}`. Read
 - Background clicks, double clicks, key presses and wheel events use the responder chain. `native:true` also creates a backing window for a detached view. `type`, `select_option`, `right_click` and default `hover` use DOM events. `press_key` accepts Enter, Tab, Space, Escape or ArrowLeft/Right/Up/Down and `modifiers` such as `Shift+Command`.
 - `preview_wait_for` takes `condition` of `selector`, `text`, `url` with `value`, or `network_idle` for a 300 ms quiet interval based on the main document, fetch/XHR and resource timing. Use `timeoutMs` from 100 to 60000. `safari:true` sets a desktop Safari UA. `blockAssets:true` blocks images, fonts, media and a small set of ad/tracker URL patterns.
 - With `popups:true`, permitted GET links targeting a new window open a separate tab. Read `popup.opened` from `preview_events` on the parent. Pass an absolute `downloadDirectory` to save downloads under generated names. Read `download.finished` for the path. For `upload_file`, configure `uploadRoot` and `lockOrigin:true` or a local root, then provide a file input locator and a single regular filename up to 16 MiB. Close the tab to release staged copies.
-- Use a dedicated UUID `profile` for persistent state. `preview_handoff` with `show:true` reveals that tab for the operator. `show:false` returns the same view to the background. Cookie writes accept a `cookies` map of `bnk_test_` preferences on ephemeral 127.0.0.1 fixtures only. Keep authentication in WebKit and restrict access to sensitive tools in the host.
+- Use a dedicated UUID `profile` for persistent state. `preview_handoff` with `show:true` reveals that tab for the operator. `show:false` returns the same view to the background. Cookie writes accept a `cookies` map of `dormer_test_` preferences on ephemeral 127.0.0.1 fixtures only. Keep authentication in WebKit and restrict access to sensitive tools in the host.
 
 ## Scene backend
 
@@ -77,15 +77,15 @@ To encode a longer clip, supply `sceneTabId` and `frameCount` instead of a file 
 
 ### Embedded Scene view
 
-Open a Scene tab, then call `try NativeKit.sceneView(tabID: "demo")` on the main actor or `bnk_scene_view` on the native main thread. The returned NSView displays the committed frame via IOSurface, maps mouse clicks to synthetic Scene input and refreshes after commands. Drive animation with clock steps. Closing the tab detaches the view. Use `BrowserTab` and `bnk_view` for WebKit. The stock SDK uses Core Graphics. A kit built with `GPU=1` also accepts `BNK_SCENE_RENDERER=vello` for Metal painting, at the cost of GPU setup on first render. Vello rejects frames that contain color emoji. Use the default renderer for those pages.
+Open a Scene tab, then call `try DormerRuntime.sceneView(tabID: "demo")` on the main actor or `dormer_scene_view` on the native main thread. The returned NSView displays the committed frame via IOSurface, maps mouse clicks to synthetic Scene input and refreshes after commands. Drive animation with clock steps. Closing the tab detaches the view. Use `BrowserTab` and `dormer_view` for WebKit. The stock SDK uses Core Graphics. A build with `GPU=1` also accepts `DORMER_SCENE_RENDERER=vello` for Metal painting, at the cost of GPU setup on first render. Vello rejects frames that contain color emoji. Use the default renderer for those pages.
 
 ## Desktop in Swift
 
-Use **Add Local** in Xcode and select the extracted folder. In SwiftPM, add `.package(path: "../BloodNativeKit")` to the app's dependencies and `.product(name: "BloodNativeKit", package: "BloodNativeKit")` to its target. Use macOS 14 or later. The included static XCFramework links Apple frameworks and system zlib automatically.
+Use **Add Local** in Xcode and select the extracted folder. In SwiftPM, add `.package(path: "../Dormer")` to the app's dependencies and `.product(name: "Dormer", package: "Dormer")` to its target. Use macOS 14 or later. The included static XCFramework links Apple frameworks and system zlib automatically.
 
 ```swift
 import AppKit
-import BloodNativeKit
+import Dormer
 
 @MainActor
 final class Preview {
@@ -103,7 +103,7 @@ final class Preview {
 
 Retain `Preview` on the window controller. In SwiftUI, create a `BrowserTab` once in your model and use `BrowserView(tab: tab)` in the view body. A tab has one live view. Mount it in one container at a time and call `close()` when retiring the tab.
 
-`try tab.navigate(to:)` changes pages. `try tab.call("preview_snapshot")` binds the tab ID. `try NativeKit.call("media_probe", ["path": file.path])` reaches media tools. `try NativeKit.tools()` lists the catalog. Catch `NativeKitError` for runtime errors. Direct calls are synchronous and can pump AppKit events. Send long background jobs to the CLI.
+`try tab.navigate(to:)` changes pages. `try tab.call("preview_snapshot")` binds the tab ID. `try DormerRuntime.call("media_probe", ["path": file.path])` reaches media tools. `try DormerRuntime.tools()` lists the catalog. Catch `DormerError` for runtime errors. Direct calls are synchronous and can pump AppKit events. Send long background jobs to the CLI.
 
 Run `swift run --package-path examples/Desktop Desktop https://example.org/` for a window or pass `--check` in place of the URL for an offline embedding check. The example's local dependency points two directories up to this SDK.
 
@@ -116,7 +116,7 @@ PYTHONPATH=python python3 examples/capture.py https://example.org/ ./new.png
 ```
 
 ```python
-from blood_native_kit import Session
+from dormer import Session
 
 with Session() as kit, kit.prepare(width=800, height=450) as tab:
     # Start preparation while the user or agent is choosing a URL.
@@ -130,13 +130,13 @@ When you already know the URL, use `kit.open(url)` directly. `prepare()` opens a
 
 ## Agent configuration
 
-Set `command` to the actual absolute path of the extracted executable. Keep client-specific settings outside the kit.
+Set `command` to the actual absolute path of the extracted executable. Keep client-specific settings outside Dormer.
 
 ```json
-{"mcpServers":{"native-kit":{"command":"/absolute/path/BloodNativeKit/bin/bnk","args":["mcp"]}}}
+{"mcpServers":{"dormer":{"command":"/absolute/path/Dormer/bin/dormer","args":["mcp"]}}}
 ```
 
-For TOML clients use `[mcp_servers.native-kit]` with the same `command` and `args`. Initialize the connection and discover tools. Send `tools/call` with `params.name` and `params.arguments`. Check the JSON-RPC `error`, then `result.isError`. Read successful data from `result.structuredContent`. Inline PNGs also appear in MCP image blocks. Prefer a new absolute `output` path when tokens or transport size matter. The host controls which URLs, local roots, profiles, cookies, expressions and files the agent may access.
+For TOML clients use `[mcp_servers.dormer]` with the same `command` and `args`. Initialize the connection and discover tools. Send `tools/call` with `params.name` and `params.arguments`. Check the JSON-RPC `error`, then `result.isError`. Read successful data from `result.structuredContent`. Inline PNGs also appear in MCP image blocks. Prefer a new absolute `output` path when tokens or transport size matter. The host controls which URLs, local roots, profiles, cookies, expressions and files the agent may access.
 
 ## Node and TypeScript
 
@@ -156,16 +156,16 @@ For concurrency use `import { Session } from './lib/index.mjs'`, then `const kit
 
 ## C and Rust
 
-Compile the catalog example with `clang examples/catalog.c -Iinclude -Llib -lbnk -Wl,-rpath,@loader_path/lib -o catalog` and run `./catalog`. Keep the header and library from the same build. Sign the library with your app for distribution. The Rust example uses the same ABI.
+Compile the catalog example with `clang examples/catalog.c -Iinclude -Llib -ldormer -Wl,-rpath,@loader_path/lib -o catalog` and run `./catalog`. Keep the header and library from the same build. Sign the library with your app for distribution. The Rust example uses the same ABI.
 
 ```sh
 rustc --edition 2021 examples/embed.rs -L lib -C link-arg=-Wl,-rpath,@loader_path/lib -o embed
 ./embed https://example.org/
 ```
 
-Call `blood_thread_enter()` before the first direct call and `blood_thread_leave()` after the last response on the same thread. Call `bnk_call(name, n, json, len, NULL, 0)` once with UTF-8 byte slices. On zero inspect `blood_last_trap_msg()` immediately. Allocate the returned byte count and call `bnk_read(buffer, count)` on the same thread before the next request. Parse exactly those bytes and check `error`. A nonzero `bnk_view(tabId, len)` is a borrowed WKWebView. Detach it before `preview_close`. Keep the AppKit event loop running and serialize direct calls on the idle main thread.
+Call `blood_thread_enter()` before the first direct call and `blood_thread_leave()` after the last response on the same thread. Call `dormer_call(name, n, json, len, NULL, 0)` once with UTF-8 byte slices. On zero inspect `blood_last_trap_msg()` immediately. Allocate the returned byte count and call `dormer_read(buffer, count)` on the same thread before the next request. Parse exactly those bytes and check `error`. A nonzero `dormer_view(tabId, len)` is a borrowed WKWebView. Detach it before `preview_close`. Keep the AppKit event loop running and serialize direct calls on the idle main thread.
 
-Check `bnk_version() == 2` and use `bnk_request(line, len, out, capacity)` for the tagged session envelope with the same two-step buffer contract. In a GPUI 0.3 macOS project, include `examples/gpui.rs` as a module, open a detached tab, then call `unsafe { gpui_bridge::attach("default", window, cx) }`. Store the returned `NativeView` and render `.child(view.clone())`. Drop all clones before closing the tab.
+Check `dormer_version() == 2` and use `dormer_request(line, len, out, capacity)` for the tagged session envelope with the same two-step buffer contract. In a GPUI 0.3 macOS project, include `examples/gpui.rs` as a module, open a detached tab, then call `unsafe { gpui_bridge::attach("default", window, cx) }`. Store the returned `NativeView` and render `.child(view.clone())`. Drop all clones before closing the tab.
 
 ## Tool results
 

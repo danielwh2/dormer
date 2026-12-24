@@ -21,6 +21,6 @@ pub fn tools() -> Vec<contract.Tool> {
         contract.Tool { name: "preview_back", description: "Navigate back.", required: [], optional: ["tabId", "timeoutMs"] },
         contract.Tool { name: "preview_forward", description: "Navigate forward.", required: [], optional: ["tabId", "timeoutMs"] },
         contract.Tool { name: "preview_reload", description: "Reload the current page.", required: [], optional: ["tabId", "timeoutMs"] },
-        contract.Tool { name: "preview_set_cookies", description: "Set bnk_test_ preference cookies on an ephemeral loopback fixture.", required: ["cookies"], optional: ["tabId"] },
+        contract.Tool { name: "preview_set_cookies", description: "Set dormer_test_ preference cookies on an ephemeral loopback fixture.", required: ["cookies"], optional: ["tabId"] },
     ]
 }

@@ -23,7 +23,7 @@ from scene import PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
-KIT = Path('build/bnk').resolve()
+KIT = Path('build/dormer').resolve()
 FF = Path(shutil.which('ffmpeg')).resolve()
 CACHE = Path.home()/'Library/Caches'
 WORK = ROOT/'build/bench'
@@ -118,7 +118,7 @@ class Scene(Native):
 class Electron(Lines):
     def __init__(self,url,profile,scale):
         super().__init__([ELECTRON,'--mute-audio','--force-device-scale-factor='+str(scale),str(ROOT/'bench/electron.cjs')],
-            env=dict(os.environ,BNK_BENCH_PROFILE=profile,BNK_BENCH_URL=url,BNK_BENCH_SCALE=str(scale)))
+            env=dict(os.environ,DORMER_BENCH_PROFILE=profile,DORMER_BENCH_URL=url,DORMER_BENCH_SCALE=str(scale)))
 
     def navigate(self, url):
         result = self.request(json.dumps(dict(url=url)))
@@ -271,7 +271,7 @@ def browsers(url, public):
                     time.sleep(.25)
                     if driver is Scene:
                         usage = footprint(browser.proc.pid)
-                        ram = dict(processes=[dict(process='bnk', **usage)], bytes=usage['phys_footprint'])
+                        ram = dict(processes=[dict(process='dormer', **usage)], bytes=usage['phys_footprint'])
                     else:
                         ram = group(browser.proc.pid,before,driver is Native)
                     first_hash = rgba_digest(first)
@@ -553,18 +553,18 @@ def main():
         headless = zero_raster(str(root))
         call = scene.binding()
         local = scene.dashboard(call, root)
-        with tempfile.TemporaryDirectory(dir=os.getenv('BNK_RENDER_DIR')) as scratch:
+        with tempfile.TemporaryDirectory(dir=os.getenv('DORMER_RENDER_DIR')) as scratch:
             work = Path(scratch).resolve()
             local['media'] = [scene.encode(call, root, work/(codec+'.mp4'), codec)
                               for codec in ('h264','hevc')]
             fixture,media = media_runs(work)
-    result = dict(python=output('python3','--version'),system_drawing='BNK_SYSTEM_DRAWING' in os.environ,
+    result = dict(python=output('python3','--version'),system_drawing='DORMER_SYSTEM_DRAWING' in os.environ,
         hardware=output('sysctl','-n','machdep.cpu.brand_string'),system=output('sw_vers','-productVersion'),
         build=output('sw_vers','-buildVersion'),sdk=output('xcrun','--show-sdk-version'),
         compiler=output(os.getenv('BLOOD',str(Path.home()/'.local/bin/blood')),'--version'),
         chromium=output(CHROME,'--version'),ffmpeg=output(FF,'-version').splitlines()[0],
         utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),video=fixture,page_sha256=hashlib.sha256(PAGE.encode()).hexdigest(),
-        files=dict(bnk=file_info(KIT),dylib=file_info(Path('build/libbnk.dylib')),chrome=file_info(CHROME,CHROME.parent),
+        files=dict(dormer=file_info(KIT),dylib=file_info(Path('build/libdormer.dylib')),chrome=file_info(CHROME,CHROME.parent),
                    electron=file_info(ELECTRON,ELECTRON.parents[2]),ffmpeg=file_info(FF)),
         summary=summary(web,media,agents),web=web,media=media,agents=agents,
         layout_max_css_px=geometry, zero_raster=headless, scene=local,
@@ -574,11 +574,11 @@ def main():
         one_tab_no_raster_bytes=statistics.median(r['one_tab']['phys_footprint'] for r in headless),
         five_tabs_no_raster_bytes=statistics.median(r['five_tabs']['phys_footprint'] for r in headless),
         fresh_png_ms=local['fresh_median_ms'], fork_edit_query_diff_ms=local['fork_median_ms'])
-    result['renderer'] = os.getenv('BNK_SCENE_RENDERER','default')
-    for sdk_zip in (ROOT/'dist').glob('BloodNativeKit*-macos-arm64.zip'):
+    result['renderer'] = os.getenv('DORMER_SCENE_RENDERER','default')
+    for sdk_zip in (ROOT/'dist').glob('Dormer*-macos-arm64.zip'):
         with zipfile.ZipFile(sdk_zip) as archive:
-            if all(hashlib.sha256(archive.read('BloodNativeKit/'+member)).hexdigest()==result['files'][key]['sha256']
-                   for key,member in [('bnk','bin/bnk'),('dylib','lib/libbnk.dylib')]):
+            if all(hashlib.sha256(archive.read('Dormer/'+member)).hexdigest()==result['files'][key]['sha256']
+                   for key,member in [('dormer','bin/dormer'),('dylib','lib/libdormer.dylib')]):
                 result['files']['sdk_zip'] = file_info(sdk_zip)
                 break
     path = Path('bench/receipts.json')
