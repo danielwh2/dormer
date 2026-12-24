@@ -9,3 +9,13 @@ test "schema and validation agree on array and scalar kinds" {
         assert !t.validate(std.json.Cursor.new(bad))?.is_empty()
     }
 }
+
+test "unregistered keys fail instead of defaulting to string and frames disambiguates per tool" {
+    let bad_tool = contract.Tool { name: "bad", description: "bad", required: [], optional: ["unregisteredFlag"] }
+    assert !bad_tool.has_registered_keys()
+    assert !bad_tool.validate(std.json.Cursor.new(r#"{"unregisteredFlag":"yes"}"#))?.is_empty()
+    let step = contract.Tool { name: "clock_step", description: "step", required: ["mode"], optional: ["frames"] }
+    let media = contract.Tool { name: "film_frames", description: "frames", required: ["path"], optional: ["frames"] }
+    assert std.json.Cursor.new(step.schema()).field("inputSchema")?.field("properties")?.field("frames")?.field("type")?.as_str()? == "integer"
+    assert std.json.Cursor.new(media.schema()).field("inputSchema")?.field("properties")?.field("frames")?.field("type")?.as_str()? == "array"
+}

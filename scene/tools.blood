@@ -1,0 +1,65 @@
+namespace scene
+
+pub fn tools() -> Vec<contract.Tool> {
+    [
+        contract.Tool { name: "scene_query", description: "Query the tab's typed SceneFrame arena without rasterizing. Returns capability='scene' on the Rust engine or 'wk_approx' on WebKit fallback.", required: [], optional: ["tabId", "role", "selector", "text", "rect", "interactiveOnly", "maxNodes"] },
+        contract.Tool { name: "scene_diff", description: "Compute structural diffs (added, removed, moved, resized, contrast, occlusion) between two SceneFrame snapshots.", required: ["fromSceneId", "toSceneId"], optional: ["includePixels", "threshold"] },
+        contract.Tool { name: "scene_audit", description: "Audit the current SceneFrame for layout overlap, clipping, low contrast, orphan wraps, occlusion and undersized hit targets.", required: [], optional: ["tabId", "checks", "minApca", "minWcag", "minHitPx"] },
+        contract.Tool { name: "tab_fork", description: "Clone a live scene tab into a new tabId for parallel speculative edits or clicks without reloading.", required: ["newTabId"], optional: ["tabId", "cloneJsMode"] },
+        contract.Tool { name: "clock_step", description: "Switch a scene tab between live and manual deterministic clocks, advancing timers, requestAnimationFrame and CSS animations.", required: ["mode"], optional: ["tabId", "deltaMs", "frames"] },
+        contract.Tool { name: "scene_render", description: "Rasterize a SceneFrame on demand to a PNG or an IOSurface handle for zero-copy VideoToolbox encoding.", required: [], optional: ["tabId", "sceneId", "output", "format", "marks"] },
+    ]
+}
+
+priv fn valid_id(s: str) -> bool {
+    !s.is_empty() && s.len() <= 128
+}
+
+pub fn validate(a: std.json.Cursor) -> str fails { std.json.Bad } {
+    if a.get_field("tabId")?.is_some() && !valid_id(a.str_or("tabId", "")?) { return "Invalid tabId" }
+    if a.get_field("newTabId")?.is_some() && !valid_id(a.str_or("newTabId", "")?) { return "Invalid newTabId" }
+    if a.get_field("fromSceneId")?.is_some() && !valid_id(a.str_or("fromSceneId", "")?) { return "Invalid fromSceneId" }
+    if a.get_field("toSceneId")?.is_some() && !valid_id(a.str_or("toSceneId", "")?) { return "Invalid toSceneId" }
+    if a.get_field("sceneId")?.is_some() && !valid_id(a.str_or("sceneId", "")?) { return "Invalid sceneId" }
+    if a.get_field("deltaMs")?.is_some() && a.get_field("frames")?.is_some() { return "Choose deltaMs or frames" }
+    if a.str_or("format", "png")? == "iosurface" && a.get_field("output")?.is_some() { return "Only PNG accepts output" }
+    let max_nodes = a.u64_or("maxNodes", 500)?
+    if max_nodes < 1 || max_nodes > 5000 { return "Expected maxNodes in 1..5000" }
+    let min_hit = a.u64_or("minHitPx", 24)?
+    if min_hit > 256 { return "Expected minHitPx in 0..256" }
+    let min_apca = a.f64_or("minApca", 45.0)?
+    if min_apca < 0.0 || min_apca > 108.0 { return "Expected minApca in 0..108" }
+    let min_wcag = a.f64_or("minWcag", 4.5)?
+    if min_wcag < 1.0 || min_wcag > 21.0 { return "Expected minWcag in 1..21" }
+    let threshold = a.f64_or("threshold", 0.01)?
+    if threshold < 0.0 || threshold > 1.0 { return "Expected threshold in 0..1" }
+    let delta = a.f64_or("deltaMs", 0.0)?
+    if delta < 0.0 || delta > 600000.0 { return "Expected deltaMs in 0..600000" }
+    let frames = a.u64_or("frames", 0)?
+    if frames > 3600 { return "Expected frames in 0..3600" }
+    if a.get_field("mode")?.is_some() {
+        let mode = a.str_or("mode", "")?
+        if mode != "live" && mode != "manual" { return "Invalid clock mode" }
+        if mode == "live" && (a.get_field("deltaMs")?.is_some() || a.get_field("frames")?.is_some()) {
+            return "Use mode='manual' when stepping deltaMs or frames"
+        }
+    }
+    if a.get_field("cloneJsMode")?.is_some() {
+        let js_mode = a.str_or("cloneJsMode", "")?
+        if js_mode != "replay" && js_mode != "process" { return "Invalid cloneJsMode" }
+    }
+    if a.get_field("format")?.is_some() {
+        let fmt = a.str_or("format", "")?
+        if fmt != "png" && fmt != "iosurface" { return "Invalid render format" }
+    }
+    if a.get_field("rect")?.is_some() {
+        let r = a.field("rect")?
+        if !(r.kind()? is .Object) { return "Expected rect object" }
+        for k in ["x", "y", "w", "h"] {
+            if r.get_field(k)?.is_none() { return "rect requires x, y, w and h" }
+            let n = r.field(k)?.as_f64()?
+            if (k == "w" || k == "h") && n < 0.0 { return "rect dimensions must be non-negative" }
+        }
+    }
+    ""
+}

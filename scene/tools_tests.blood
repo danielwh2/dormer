@@ -1,0 +1,19 @@
+namespace scene.tests
+
+test "scene validation checks bounds, clock modes and rects" {
+    assert scene.validate(std.json.Cursor.new(r#"{"tabId":"demo","maxNodes":200,"minApca":60}"#))?.is_empty()
+    assert scene.validate(std.json.Cursor.new(r#"{"mode":"manual","deltaMs":16.67}"#))?.is_empty()
+    assert scene.validate(std.json.Cursor.new(r#"{"rect":{"x":0,"y":10,"w":100,"h":40}}"#))?.is_empty()
+    for bad in [
+        r#"{"tabId":""}"#,
+        r#"{"maxNodes":0}"#,
+        r#"{"minApca":120}"#,
+        r#"{"minWcag":0.5}"#,
+        r#"{"mode":"live","deltaMs":16}"#,
+        r#"{"mode":"bogus"}"#,
+        r#"{"rect":{"x":0,"y":0,"w":-1,"h":10}}"#,
+        r#"{"format":"webp"}"#,
+    ] {
+        assert !scene.validate(std.json.Cursor.new(bad))?.is_empty()
+    }
+}

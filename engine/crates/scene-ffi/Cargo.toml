@@ -1,0 +1,15 @@
+[package]
+name = "scene-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "bnk_scene"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+scene-gpu = { path = "../scene-gpu" }
+scene-ir = { path = "../scene-ir" }
+scene-runtime = { path = "../scene-runtime" }
+serde_json = "1.0"

@@ -18,7 +18,7 @@ pub fn take(size: u64) -> str needs { Native } {
 
 pub fn catalog() -> str {
     let entries: Vec<str> = []
-    for item in registry.entries() { entries.push(item.tool.schema_for(item.domain)) }
+    for item in registry.entries() { entries.push(item.tool.schema_for_version(item.domain, item.version)) }
     "[${std.text.join(entries, ",")}]"
 }
 
@@ -35,7 +35,9 @@ pub fn call(name: str, args: str) -> str needs { Native } {
         if name != item.tool.name { continue }
         let issue = registry.validate(item, data) ?? "Invalid arguments"
         if !issue.is_empty() { return error(issue) }
-        let size = Native.perform(item.domain, name, args, registry.script(item))
+        // Only the legacy WKWebView backend consumes injected page scripts.
+        let script = if item.domain == "web" { web.script(item.tool.name) } else { "" }
+        let size = Native.perform(item.domain, name, args, script)
         // A queued request is completed by the transport on a later loop turn.
         if size == 0 { return "" }
         return take(size)

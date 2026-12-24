@@ -25,17 +25,18 @@ SLICE = f'macos-{ARCH}' if DARWIN else f'linux-{ARCH}'
 def build_swift(package, work):
     # Blood 0.0.19 rejects final-link flags when producing a static archive.
     # Transfer the runtime's libraries to the Clang module in a private copy.
-    for folder in ('contract', 'web', 'media', 'registry', 'runtime', 'cli', 'cabi'):
+    for folder in ('contract', 'web', 'media', 'scene', 'registry', 'runtime', 'cli', 'cabi'):
         shutil.copytree(ROOT / folder, work / folder)
     shutil.copy2(ROOT / 'workspace.blood', work)
     manifest = work / 'runtime/package.blood'
     text = manifest.read_text()
     links = []
-    for field, directive in [('libs', 'link'), ('frameworks', 'link framework')]:
+    for field, directive in [('ld_flags', None), ('libs', 'link'), ('frameworks', 'link framework')]:
         match = re.search(rf'^\s*{field}:\s*(\[[^\]]*\])', text, re.MULTILINE)
         if not match:
             raise ValueError(f'Expected {field} in runtime/package.blood')
-        links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]))
+        if directive:
+            links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]) if item != 'bnk_scene')
         text = text[:match.start()] + text[match.end():]
     manifest.write_text(text)
 
@@ -46,6 +47,11 @@ def build_swift(package, work):
     header = headers / 'bnk.h'
     subprocess.run([os.environ.get('BLOOD', str(Path.home() / '.local/bin/blood')), 'build', 'kit.cabi',
                     '--release', '--emit', 'staticlib', '--emit-header', header, '-o', library], cwd=work, check=True)
+    # Swift consumers get one self-contained archive, with no Cargo search path.
+    combined = work / library.name
+    subprocess.run(['xcrun', 'libtool', '-static', '-o', combined, library,
+                    ROOT / 'engine/target/release/libbnk_scene.a'], check=True)
+    combined.replace(library)
     if header.read_bytes() != (BUILD / 'bnk.h').read_bytes():
         raise ValueError('Static and dynamic Blood headers disagree')
     module = [f'module {MODULE} {{', '    header "bnk.h"', '    export *', *links, '}']
@@ -63,6 +69,9 @@ def ts_type(schema):
         return ' | '.join(json.dumps(value) for value in schema['enum'])
     if schema.get('type') == 'array':
         return f"Array<{ts_type(schema['items'])}>"
+    if schema.get('type') == 'object' and 'properties' in schema:
+        fields = '; '.join(f'{k}: {ts_type(v)}' for k, v in schema['properties'].items())
+        return f'{{ {fields} }}'
     return {None: 'unknown', 'object': 'Record<string, string>', 'integer': 'number', 'number': 'number',
             'string': 'string', 'boolean': 'boolean'}[schema.get('type')]
 
@@ -72,12 +81,13 @@ def declarations(catalog):
              "export function call(name: 'list'): Array<{name: string, description: string, inputSchema: object}>;"]
     async_calls = ['export class Session {', '  constructor(executable?: string);', '  close(): Promise<void>;']
     lines.extend([
-        'export type TabEvent = { v: 2; tabId: string } & (',
+        'export type TabEvent = ({ v: 2; tabId: string } & (',
         '  | { type: "navigation.finished" | "popup.opened"; data: {tabId: string; url: string} }',
         '  | { type: "popup.failed" | "download.failed"; data: {code: string; error: string} }',
         '  | { type: "download.started"; data: {path: string; suggestedName: string} }',
         '  | { type: "download.finished"; data: {path: string} }',
-        '  | { type: "handoff.shown" | "handoff.hidden" | "process.terminated"; data: object });',
+        '  | { type: "handoff.shown" | "handoff.hidden" | "process.terminated"; data: object }))',
+        '  | { v: 3; tabId: string; type: "backend.fallback"; data: {reason: string; detail: string; origin: string} };',
     ])
     for tool in catalog:
         schema = tool['inputSchema']

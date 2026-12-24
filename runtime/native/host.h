@@ -15,6 +15,7 @@ static inline NSString *Text(const void *bytes, size_t size) {
     return [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
 }
 void WebCall(NSString *name, Object args, NSString *script, Reply done);
+void SceneCall(NSString *name, Object args, Reply done);
 void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Reply done);
 BOOL Streaming(void);
 void BNKEnqueue(NSString *domain, NSString *name, Object args, NSString *script);

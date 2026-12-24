@@ -71,7 +71,14 @@ static void RunLane(NSString *key) {
 }
 
 void BNKEnqueue(NSString *domain, NSString *name, Object args, NSString *script) {
-    NSString *key = [domain isEqual:@"web"] ? [@"web:" stringByAppendingString:args[@"tabId"] ?: @"default"] : domain;
+    NSString *key;
+    if ([domain isEqual:@"web"] || ([domain isEqual:@"scene"] && ![name isEqual:@"scene_diff"])) {
+        key = [@"tab:" stringByAppendingString:args[@"tabId"] ?: @"default"];
+    } else if ([domain isEqual:@"scene"]) {
+        key = @"scene:diff";
+    } else {
+        key = domain;
+    }
     NSData *token = requestID;
     legacy = [token isEqualToData:[NSData dataWithBytes:"-" length:1]];
     outstanding++;

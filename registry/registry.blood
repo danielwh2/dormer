@@ -2,13 +2,15 @@ namespace registry
 
 pub struct Entry {
     pub domain: str,
+    pub version: u64,
     pub tool: contract.Tool,
 }
 
 pub fn entries() -> Vec<Entry> {
     let list: Vec<Entry> = []
-    for tool in web.tools() { list.push(Entry { domain: "web", tool: tool.clone() }) }
-    for tool in media.tools() { list.push(Entry { domain: "media", tool: tool.clone() }) }
+    for tool in web.tools() { list.push(Entry { domain: "web", version: 2, tool: tool.clone() }) }
+    for tool in media.tools() { list.push(Entry { domain: "media", version: 2, tool: tool.clone() }) }
+    for tool in scene.tools() { list.push(Entry { domain: "scene", version: 3, tool: tool.clone() }) }
     list
 }
 
@@ -18,10 +20,7 @@ pub fn validate(item: Entry, data: std.json.Cursor) -> str fails { std.json.Bad 
     match item.domain {
         "web" => web.validate(data)?,
         "media" => media.validate(data)?,
+        "scene" => scene.validate(data)?,
         _ => "Unknown capability",
     }
-}
-
-pub fn script(item: Entry) -> str {
-    if item.domain == "web" { web.script(item.tool.name) } else { "" }
 }

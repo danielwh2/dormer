@@ -4,12 +4,32 @@ pub fn tools() -> Vec<contract.Tool> {
     [
         contract.Tool { name: "media_probe", description: "Inspect local video or still image dimensions and metadata.", required: ["path"], optional: [] },
         contract.Tool { name: "film_frames", description: "Extract one PNG or a labelled contact sheet. Select seconds, constant-rate frames or an evenly spaced count (default 12).", required: ["path"], optional: ["seconds", "frames", "count", "columns", "maxSize", "output"] },
-        contract.Tool { name: "media_transcode", description: "Write an MP4 using a required hardware video encoder. Bitrate is bits per second. Set preferSpeed to false for default codec quality.", required: ["path", "output", "codec"], optional: ["bitrate", "preferSpeed"] },
+        contract.Tool { name: "media_transcode", description: "Encode an MP4 from a file path or 1-24 single-use Scene iosurfaceIds at fps (default 60) using hardware. Bitrate is bits per second. Set preferSpeed to false for default codec quality.", required: ["output", "codec"], optional: ["path", "iosurfaceIds", "fps", "bitrate", "preferSpeed"] },
         contract.Tool { name: "image_thumbnails", description: "Write numbered JPEG thumbnails into an existing directory.", required: ["paths", "directory"], optional: ["maxSize"] },
     ]
 }
 
 pub fn validate(args: std.json.Cursor) -> str fails { std.json.Bad } {
+    if args.get_field("codec")?.is_some() {
+        let codec = args.str_or("codec", "")?
+        if codec != "h264" && codec != "hevc" { return "Expected h264 or hevc" }
+        let bitrate = args.u64_or("bitrate", 6000000)?
+        if bitrate < 64000 || bitrate > 200000000 { return "Invalid bitrate" }
+        let surfaces = args.get_field("iosurfaceIds")?.is_some()
+        if surfaces == args.get_field("path")?.is_some() { return "Choose path or iosurfaceIds" }
+        if !surfaces && args.get_field("fps")?.is_some() { return "fps requires iosurfaceIds" }
+        if surfaces {
+            let fps = args.u64_or("fps", 60)?
+            if fps < 1 || fps > 120 { return "Expected fps in 1..120" }
+            let ids = args.field("iosurfaceIds")?
+            let seen: Vec<u64> = []
+            while ids.next_elem()? is .Some(item) {
+                let id = item.as_u64()?
+                if id == 0 || seen.contains(id) { return "Invalid or duplicate IOSurface ID" }
+                seen.push(id)
+            }
+        }
+    }
     let modes: u64 = 0
     for key in ["frames", "seconds", "count"] {
         if args.get_field(key)?.is_some() { modes += 1 }

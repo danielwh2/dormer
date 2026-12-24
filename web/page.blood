@@ -169,6 +169,10 @@ pub fn script(name: str) -> str {
 }
 
 pub fn validate(a: std.json.Cursor) -> str fails { std.json.Bad } {
+    let backend = a.str_or("backend", "wk")?
+    if backend != "wk" && backend != "scene" && backend != "auto" { return "Invalid backend" }
+    let clock = a.str_or("clock", "live")?
+    if clock != "live" && clock != "manual" { return "Invalid clock" }
     let width = a.u64_or("width", 1024)?
     let height = a.u64_or("height", 768)?
     if width < 1 || height < 1 || width > 4096 || height > 4096 { return "Viewport must be in 1..4096" }

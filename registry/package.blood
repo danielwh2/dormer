@@ -1,5 +1,5 @@
 Package {
     name: "registry"
     caps: []
-    deps: [Dep { name: "web" }, Dep { name: "media" }, Dep { name: "contract" }]
+    deps: [Dep { name: "web" }, Dep { name: "media" }, Dep { name: "scene" }, Dep { name: "contract" }]
 }
