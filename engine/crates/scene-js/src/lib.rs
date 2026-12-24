@@ -931,6 +931,18 @@ mod tests {
     }
 
     #[test]
+    fn timer_due_times_survive_json_exactly() {
+        // A due time parsed one bit low never fires, and a live tab then stalls.
+        let mut js = make_engine().unwrap();
+        for i in 0..2000 {
+            let now = 1.7982e12 + i as f64 * 1234.567_89; // 17 digits, like a wall clock
+            let due = js.eval("setTimeout(() => {}, 10); 0", now).unwrap().next_timer_ms;
+            assert_eq!(due, Some(now + 10.0));
+            assert_eq!(js.tick_timers(now + 10.0).unwrap().timers_fired, 1);
+        }
+    }
+
+    #[test]
     fn custom_events_capture_bubble_cancel_and_unregister() {
         let mut js = make_engine().unwrap();
         js.seed_document(
