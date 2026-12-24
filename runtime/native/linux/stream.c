@@ -52,7 +52,7 @@ static void PushLine(Line *line) {
     slots--;
     g_queue_push_tail(&incoming, line);
     pthread_mutex_unlock(&lock);
-    g_main_context_invoke(NULL, Wake, NULL);
+    g_idle_add_full(G_PRIORITY_DEFAULT, Wake, NULL, NULL);
 }
 
 static gpointer Reader(gpointer data) {
@@ -95,7 +95,7 @@ static gpointer Reader(gpointer data) {
         PushLine(entry);
     }
     if (line) g_string_free(line, TRUE);
-    g_main_context_invoke(NULL, SetEof, NULL);
+    g_idle_add_full(G_PRIORITY_DEFAULT, SetEof, NULL, NULL);
     return NULL;
 }
 

@@ -148,6 +148,8 @@ Check `bnk_version() == 2` and use `bnk_request(line, len, out, capacity)` for t
 | `clock_step` | Updated `tabId`, `clockMode`, `clockMs`, `frameSeq` (requires `backend='scene'`) |
 | `scene_render` | `capability`, `tabId`, `text` and `screenshot` or `screenshotPath` (or `iosurfaceId` on `backend='scene'`) |
 
+The six Scene tools are macOS only. On Linux the catalog lists the other 24, and `backend:'scene'`, `clock:'manual'` and `iosurfaceIds` fail with code `unsupported_backend`.
+
 Viewport dimensions and pointer coordinates use CSS pixels. PNG dimensions use backing pixels. For a screenshot click, convert each axis separately, for example `x = pixelX * viewport.width / screenshot.width`.
 
 Use one `tabId` per live tab, up to 32 per process. The default ID is `default`. Refresh snapshot locators after a new snapshot or navigation. Accessibility data comes from DOM and ARIA including open shadow roots and same-origin frames. Detached captures can omit hardware layers. Trusted local assets use `kit://app/` with an absolute directory `root` and an ephemeral store. Only local pages have native IPC. Media paths must be absolute. Use fresh destination files. Inline PNGs are limited to 24 MiB. For `film_frames` select one of `seconds`, `frames` or `count`. Hardware H.264 and HEVC transcodes require available VideoToolbox encoders.

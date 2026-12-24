@@ -35,6 +35,8 @@ pub fn call(name: str, args: str) -> str needs { Native } {
         if name != item.tool.name { continue }
         let issue = registry.validate(item, data) ?? "Invalid arguments"
         if !issue.is_empty() { return error(issue) }
+        let missing = registry.unsupported(data) ?? ""
+        if !missing.is_empty() { return "{\"error\":${std.json.encode(missing)},\"code\":\"unsupported_backend\"}" }
         // Only the legacy WKWebView backend consumes injected page scripts.
         let script = if item.domain == "web" { web.script(item.tool.name) } else { "" }
         let size = Native.perform(item.domain, name, args, script)

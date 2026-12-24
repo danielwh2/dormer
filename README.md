@@ -7,7 +7,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-2.0.0-18191b?style=flat-square&labelColor=26282d" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-18191b?style=flat-square&labelColor=26282d" alt="macOS 14+ Apple Silicon" />
-  <img src="https://img.shields.io/badge/tools-24%20native-18191b?style=flat-square&labelColor=26282d" alt="24 Native Tools" />
+  <img src="https://img.shields.io/badge/tools-30%20native-18191b?style=flat-square&labelColor=26282d" alt="30 Native Tools" />
   <img src="https://img.shields.io/badge/CLI%20%2B%20MCP-444%20KB-18191b?style=flat-square&labelColor=26282d" alt="444 KB CLI and MCP" />
   <img src="https://img.shields.io/badge/SDK-2.2%20MB-18191b?style=flat-square&labelColor=26282d" alt="2.2 MB SDK" />
   <img src="https://img.shields.io/badge/core-Blood%20%2B%20ObjC-18191b?style=flat-square&labelColor=26282d" alt="Blood and Objective-C" />
@@ -36,6 +36,7 @@ flowchart LR
     R["Capability Registry"]
     R --> W["web (20 tools)"]
     R --> M["media (4 tools)"]
+    R --> SC["scene (6 tools, macOS)"]
     R -.-> F["+ future domains"]
   end
 
@@ -63,7 +64,7 @@ flowchart LR
 
 ## How the API works
 
-Every surface talks to the exact same 24-tool catalog.
+Every surface on a platform talks to the same catalog: 30 tools on macOS, 24 on Linux.
 
 **TypeScript / Node (async parallel background tabs)**
 
@@ -157,6 +158,7 @@ The `linux` link in `runtime/package.blood` lists the Arch include paths from `p
 
 - The Linux build targets x86-64 with WebKitGTK 4.1 on GTK 3. Hidden tabs render in a `GtkOffscreenWindow` with no compositor surface and no focus; `open:true`, a visible `preview_handoff` and `native` input attach a normal GTK window. GTK still needs a display connection (Wayland or X11) to start.
 - Linux input synthesizes GDK events for the WebKit view, which WebKitGTK delivers as `isTrusted`; `Command` modifiers map to Super. Linux media uses libavcodec: `h264_vaapi`/`hevc_vaapi` when `/dev/dri/renderD128` exists, otherwise libx264/libx265, and `hardware` reports which one ran. The Linux SDK has no Swift or AppKit package.
+- Linux links no Scene engine, so its catalog omits `scene_query`, `scene_diff`, `scene_audit`, `tab_fork`, `clock_step` and `scene_render`, and `backend:"scene"`, `clock:"manual"` and `iosurfaceIds` fail with `unsupported_backend`. `backend:"auto"` opens a WebKitGTK tab.
 
 - macOS 14+ Apple Silicon only, and background WebKit still requires a logged-in GUI session.
 - Cookie writes (`preview_set_cookies`) are scoped to `bnk_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.

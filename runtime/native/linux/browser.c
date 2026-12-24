@@ -17,7 +17,7 @@ typedef struct {
 typedef struct Tab Tab;
 struct Tab {
     char *key;
-    int dead;
+    int dead, refs;
     GtkWidget *window;
     WebKitWebView *web;
     WebKitWebContext *context;
@@ -31,11 +31,10 @@ struct Tab {
     GPtrArray *uploads;
     char *upload_path;
     Reply *upload_reply;
+    // 1 while a requested load has not started yet, 2 once its load-changed STARTED arrived.
     int nav_pending;
-    guint nav_gen;
     Reply *nav_reply;
     int width, height;
-    Reply *open_reply;
 };
 
 static GHashTable *tabs;
@@ -46,6 +45,16 @@ static JVal *OkResult(void) {
     jsetbool(ok, "value", 1);
     jsetstr(ok, "dispatch", "responder");
     return ok;
+}
+
+// Async contexts hold a reference so a closed tab stays readable as dead.
+static Tab *TabRef(Tab *tab) {
+    tab->refs++;
+    return tab;
+}
+
+static void TabUnref(Tab *tab) {
+    if (--tab->refs == 0) g_free(tab);
 }
 
 static Tab *FindTab(const char *key) {
@@ -136,6 +145,8 @@ static JVal *TabStatus(Tab *tab) {
     jsetbool(status, "visible", tab->shown);
     jsetbool(status, "offscreen", tab->offscreen);
     jsetbool(status, "handoff", tab->handoff);
+    jsetstr(status, "backend", "wk");
+    jsetstr(status, "clockMode", "live");
     return status;
 }
 
@@ -257,7 +268,7 @@ static void OnJsDone(GObject *source, GAsyncResult *res, gpointer data) {
 
 static void PageScript(Tab *tab, const char *body, JVal *args, int isolated, Reply *reply) {
     if (tab->dead || !tab->web) { Reply_Send(reply, Failure("Unknown tab")); return; }
-    char *json = jencode(args ? args : jobj(), NULL);
+    char *json = args ? jencode(args, NULL) : g_strdup("{}");
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&builder, "{sv}", "__bnk", g_variant_new_string(json));
@@ -279,13 +290,18 @@ typedef struct {
     Tab *tab;
     char *output;
     JVal *marks;
-    Reply *reply;
+    Reply *reply, *command;
 } CaptureCtx;
 
 static void OnSnapshot(GObject *source, GAsyncResult *res, gpointer data) {
     CaptureCtx *ctx = data;
     GError *error = NULL;
     cairo_surface_t *surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), res, &error);
+    // After the command times out or the tab closes, never write the PNG or read the tab.
+    if (surface && (ctx->command->closed || ctx->tab->dead)) {
+        cairo_surface_destroy(surface);
+        surface = NULL;
+    }
     if (!surface) {
         Reply_Send(ctx->reply, Failure(error ? error->message : "Cannot capture viewport"));
         if (error) g_error_free(error);
@@ -309,16 +325,19 @@ static void OnSnapshot(GObject *source, GAsyncResult *res, gpointer data) {
         }
         Reply_Send(ctx->reply, SnapshotDeliver(surface, ctx->output, title ? title : "Viewport", ctx->marks, scale));
     }
+    TabUnref(ctx->tab);
     g_free(ctx->output);
     g_free(ctx);
 }
 
-static void Capture(Tab *tab, const char *output, JVal *marks, Reply *reply) {
+// command is the client's reply. It stays valid until reply completes and may be the same one.
+static void Capture(Tab *tab, const char *output, JVal *marks, Reply *reply, Reply *command) {
     CaptureCtx *ctx = g_new0(CaptureCtx, 1);
-    ctx->tab = tab;
+    ctx->tab = TabRef(tab);
     ctx->output = output ? g_strdup(output) : NULL;
     ctx->marks = marks;
     ctx->reply = reply;
+    ctx->command = command;
     webkit_web_view_get_snapshot(tab->web, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE,
                                  NULL, OnSnapshot, ctx);
 }
@@ -342,6 +361,7 @@ typedef struct {
 static void SnapshotImageDone(void *ud, JVal *image) {
     SnapshotCtx *ctx = ud;
     if (jget(image, "error")) {
+        jfree(ctx->snapshot);
         Reply_Send(ctx->outer, image);
     } else {
         jmerge(ctx->snapshot, image);
@@ -351,19 +371,25 @@ static void SnapshotImageDone(void *ud, JVal *image) {
     g_free(ctx);
 }
 
+static void PerceiveFinish(PerceiveCtx *ctx, JVal *result) {
+    Reply_Send(ctx->reply, result);
+    jfree(ctx->args);
+    TabUnref(ctx->tab);
+    g_free(ctx);
+}
+
 static void PerceiveJsDone(void *ud, JVal *js) {
     PerceiveCtx *ctx = ud;
     Tab *tab = ctx->tab;
-    const char *name = ctx->name;
-    if (tab->dead) {
+    // name belongs to the Job, which is freed once the reply completes.
+    if (ctx->reply->closed || tab->dead) {
         jfree(js);
-        Reply_Send(ctx->reply, Failure("Unknown tab"));
-        g_free(ctx);
+        PerceiveFinish(ctx, Failure("Unknown tab"));
         return;
     }
+    const char *name = ctx->name;
     if (jget(js, "error")) {
-        Reply_Send(ctx->reply, js);
-        g_free(ctx);
+        PerceiveFinish(ctx, js);
         return;
     }
     if (name && strcmp(name, "preview_trace") == 0) {
@@ -380,8 +406,7 @@ static void PerceiveJsDone(void *ud, JVal *js) {
             g_ptr_array_set_size(tab->network, 0);
         }
         jfree(js);
-        Reply_Send(ctx->reply, trace);
-        g_free(ctx);
+        PerceiveFinish(ctx, trace);
         return;
     }
     JVal *args = ctx->args;
@@ -399,8 +424,7 @@ static void PerceiveJsDone(void *ud, JVal *js) {
     int marks = jgetb(args, "marks", 0);
     jfree(js);
     if (!output && !jgetb(args, "includeImage", 0) && !marks) {
-        Reply_Send(ctx->reply, snapshot);
-        g_free(ctx);
+        PerceiveFinish(ctx, snapshot);
         return;
     }
     JVal *nodes = marks ? jget(snapshot, "interactiveElements") : NULL;
@@ -409,14 +433,15 @@ static void PerceiveJsDone(void *ud, JVal *js) {
     shot->output = output;
     shot->outer = ctx->reply;
     shot->snapshot = snapshot;
-    Capture(tab, output, nodes, Reply_New(SnapshotImageDone, shot));
-    g_free(output);
+    Capture(tab, output, nodes, Reply_New(SnapshotImageDone, shot), ctx->reply);
+    jfree(ctx->args);
+    TabUnref(tab);
     g_free(ctx);
 }
 
 static void Perceive(Tab *tab, const char *name, JVal *args, const char *script, Reply *reply) {
     PerceiveCtx *ctx = g_new0(PerceiveCtx, 1);
-    ctx->tab = tab;
+    ctx->tab = TabRef(tab);
     ctx->args = jclone(args);
     ctx->name = name;
     ctx->reply = reply;
@@ -433,12 +458,17 @@ typedef struct {
 
 static gboolean WaitTick(gpointer data);
 
+static void WaitFinish(WaitCtx *ctx, JVal *result) {
+    Reply_Send(ctx->reply, result);
+    jfree(ctx->args);
+    TabUnref(ctx->tab);
+    g_free(ctx);
+}
+
 static void WaitResult(void *ud, JVal *result) {
     WaitCtx *ctx = ud;
-    if (jget(result, "error")) {
-        Reply_Send(ctx->reply, result);
-        g_free(ctx->args);
-        g_free(ctx);
+    if (jget(result, "error") || ctx->reply->closed) {
+        WaitFinish(ctx, result);
         return;
     }
     JVal *value = jget(result, "value");
@@ -453,16 +483,12 @@ static void WaitResult(void *ud, JVal *result) {
     if (truthy) {
         JVal *out = jobj();
         jsetbool(out, "value", 1);
-        Reply_Send(ctx->reply, out);
-        g_free(ctx->args);
-        g_free(ctx);
+        WaitFinish(ctx, out);
         return;
     }
     double now = g_get_monotonic_time() / 1e6;
     if (now >= ctx->expiry) {
-        Reply_Send(ctx->reply, Problem("timeout", "Condition timed out"));
-        g_free(ctx->args);
-        g_free(ctx);
+        WaitFinish(ctx, Problem("timeout", "Condition timed out"));
         return;
     }
     g_timeout_add(40, WaitTick, ctx);
@@ -470,13 +496,15 @@ static void WaitResult(void *ud, JVal *result) {
 
 static gboolean WaitTick(gpointer data) {
     WaitCtx *ctx = data;
-    PageScript(ctx->tab, ctx->script, ctx->args, 0, Reply_New(WaitResult, ctx));
+    // script belongs to the Job, which is freed once the reply completes.
+    if (ctx->reply->closed) WaitFinish(ctx, Problem("timeout", "Condition timed out"));
+    else PageScript(ctx->tab, ctx->script, ctx->args, 0, Reply_New(WaitResult, ctx));
     return G_SOURCE_REMOVE;
 }
 
 static void WaitFor(Tab *tab, JVal *args, const char *script, double expiry, Reply *reply) {
     WaitCtx *ctx = g_new0(WaitCtx, 1);
-    ctx->tab = tab;
+    ctx->tab = TabRef(tab);
     ctx->args = jclone(args);
     ctx->script = script;
     ctx->reply = reply;
@@ -680,18 +708,23 @@ static gboolean OnFileChooser(WebKitWebView *view, WebKitFileChooserRequest *req
 
 typedef struct {
     Tab *tab;
-    Reply *outer;
+    Reply *outer, *reply;
 } UploadWait;
 
 static void UploadFinished(void *ud, JVal *result) {
     UploadWait *wait = ud;
     Tab *tab = wait->tab;
-    if (tab && !tab->dead) {
-        tab->upload_reply = NULL;
+    if (!tab->dead && (!tab->upload_reply || tab->upload_reply == wait->reply)) {
+        // Still in the slot only when the deadline fired: release the tab's hold.
+        if (tab->upload_reply) {
+            tab->upload_reply = NULL;
+            Reply_Fail(wait->reply, "timeout", "Upload timed out");
+        }
         g_free(tab->upload_path);
         tab->upload_path = NULL;
     }
     Reply_Send(wait->outer, result);
+    TabUnref(tab);
     g_free(wait);
 }
 
@@ -703,84 +736,95 @@ typedef struct {
     double expiry;
 } InputCtx;
 
+static void InputFinish(InputCtx *ctx, JVal *result) {
+    Reply_Send(ctx->reply, result);
+    jfree(ctx->args);
+    TabUnref(ctx->tab);
+    g_free(ctx);
+}
+
 static void InputMouseAck(void *ud, JVal *ack) {
-    (void)ack;
-    InputCtx *ctx = ud;
-    Reply_Send(ctx->reply, OkResult());
-    if (!ctx->upload) g_free(ctx);
+    jfree(ack);
+    InputFinish(ud, OkResult());
 }
 
 static void InputJsDone(void *ud, JVal *js) {
     InputCtx *ctx = ud;
     Tab *tab = ctx->tab;
-    if (jget(js, "error")) {
-        Reply_Send(ctx->reply, js);
-        g_free(ctx);
+    // A timed out or closed command must not click, type or stage files.
+    if (ctx->reply->closed || tab->dead) {
+        jfree(js);
+        InputFinish(ctx, Failure("Unknown tab"));
         return;
     }
-    if (!ctx->native) {
-        Reply_Send(ctx->reply, js);
-        g_free(ctx);
+    if (jget(js, "error") || !ctx->native) {
+        InputFinish(ctx, js);
         return;
     }
     if (g_get_monotonic_time() / 1e6 >= ctx->expiry) {
         jfree(js);
-        Reply_Send(ctx->reply, Problem("timeout", "Input timed out"));
-        g_free(ctx);
+        InputFinish(ctx, Problem("timeout", "Input timed out"));
         return;
     }
     JVal *point = jget(js, "value");
     if (ctx->key) {
         JVal *issue = DoKey(tab, ctx->args);
         jfree(js);
-        Reply_Send(ctx->reply, issue ? issue : OkResult());
-        g_free(ctx);
+        InputFinish(ctx, issue ? issue : OkResult());
         return;
     }
     double x = jgetn(point, "x", 0), y = jgetn(point, "y", 0);
     int waitForMouseUp = jgetb(point, "waitForMouseUp", 0);
     if (ctx->upload) {
+        if (tab->upload_reply) {
+            Reply *old = tab->upload_reply;
+            tab->upload_reply = NULL;
+            Reply_Fail(old, "timeout", "Upload timed out");
+        }
         JVal *issue = PrepareUpload(tab, jgets(ctx->args, "path"));
         if (issue) {
             jfree(js);
-            Reply_Send(ctx->reply, issue);
-            g_free(ctx);
+            InputFinish(ctx, issue);
             return;
         }
         double remaining = ctx->expiry - g_get_monotonic_time() / 1e6;
         if (remaining <= 0) {
             jfree(js);
-            Reply_Send(ctx->reply, Problem("timeout", "Upload timed out"));
-            g_free(ctx);
+            InputFinish(ctx, Problem("timeout", "Upload timed out"));
             return;
         }
         UploadWait *wait = g_new0(UploadWait, 1);
-        wait->tab = tab;
+        wait->tab = TabRef(tab);
         wait->outer = ctx->reply;
-        tab->upload_reply = Reply_New(UploadFinished, wait);
-        Reply_DeadlineMsg(tab->upload_reply, remaining < 2 ? remaining : 2, "timeout", "Upload timed out");
+        Reply *upload = Reply_New(UploadFinished, wait);
+        wait->reply = upload;
+        tab->upload_reply = upload;
+        Reply_DeadlineMsg(upload, remaining < 2 ? remaining : 2, "timeout", "Upload timed out");
         JVal *clickArgs = jobj();
         jsetstr(clickArgs, "action", "click");
         JVal *clickIssue = DoPointer(tab, clickArgs, x, y);
         jfree(clickArgs);
-        if (clickIssue) Reply_Send(tab->upload_reply, clickIssue);
+        if (clickIssue) {
+            tab->upload_reply = NULL;
+            Reply_Send(upload, clickIssue);
+        }
         jfree(js);
+        jfree(ctx->args);
+        TabUnref(tab);
         g_free(ctx);
         return;
     }
     JVal *issue = DoPointer(tab, ctx->args, x, y);
     jfree(js);
     if (issue) {
-        Reply_Send(ctx->reply, issue);
-        g_free(ctx);
+        InputFinish(ctx, issue);
         return;
     }
     if (!waitForMouseUp) {
-        Reply_Send(ctx->reply, OkResult());
-        g_free(ctx);
+        InputFinish(ctx, OkResult());
         return;
     }
-    PageScript(tab, "return await globalThis.bnkMouseUp", jobj(), 1, Reply_New(InputMouseAck, ctx));
+    PageScript(tab, "return await globalThis.bnkMouseUp", NULL, 1, Reply_New(InputMouseAck, ctx));
 }
 
 static void Input(Tab *tab, JVal *args, const char *script, Reply *reply) {
@@ -796,7 +840,7 @@ static void Input(Tab *tab, JVal *args, const char *script, Reply *reply) {
     JVal *options = jclone(args);
     jsetbool(options, "native", native);
     InputCtx *ctx = g_new0(InputCtx, 1);
-    ctx->tab = tab;
+    ctx->tab = TabRef(tab);
     ctx->args = jclone(args);
     ctx->reply = reply;
     ctx->native = native;
@@ -851,26 +895,31 @@ static void OnCookieAdded(GObject *source, GAsyncResult *res, gpointer data) {
     webkit_cookie_manager_add_cookie_finish(WEBKIT_COOKIE_MANAGER(source), res, &error);
     if (error) {
         g_error_free(error);
-        Reply_Send(ctx->reply, Failure("Cannot write cookie"));
-        g_free(ctx);
-        return;
+        ctx->count = -1;
     }
-    if (--ctx->pending == 0) {
+    // Every write holds ctx, so reply once the last one lands.
+    if (--ctx->pending) return;
+    if (ctx->count < 0) {
+        Reply_Send(ctx->reply, Failure("Cannot write cookie"));
+    } else {
         JVal *result = jobj();
         jsetnum(result, "written", ctx->count);
         Reply_Send(ctx->reply, result);
-        g_free(ctx);
     }
+    g_free(ctx);
 }
 
 typedef struct {
-    WebKitCookieManager *manager;
+    WebKitWebsiteDataManager *manager;
     CookieCtx *ctx;
 } CookieRead;
 
 static gboolean CookieReadLater(gpointer data) {
     CookieRead *read = data;
-    webkit_cookie_manager_get_all_cookies(read->manager, NULL, OnAllCookies, read->ctx);
+    // The data manager owns the cookie manager and outlives a closed tab here.
+    webkit_cookie_manager_get_all_cookies(webkit_website_data_manager_get_cookie_manager(read->manager),
+                                          NULL, OnAllCookies, read->ctx);
+    g_object_unref(read->manager);
     g_free(read);
     return G_SOURCE_REMOVE;
 }
@@ -884,7 +933,7 @@ static void Cookies(Tab *tab, JVal *values, Reply *reply) {
     if (!values) {
         // Let cookie writes started by the page reach the network process first.
         CookieRead *read = g_new0(CookieRead, 1);
-        read->manager = cm;
+        read->manager = g_object_ref(manager);
         read->ctx = ctx;
         g_timeout_add(20, CookieReadLater, read);
         return;
@@ -941,9 +990,12 @@ static void OnLoadChanged(WebKitWebView *view, WebKitLoadEvent event, gpointer d
     (void)view;
     Tab *tab = data;
     if (tab->dead) return;
+    // Ignore a stopped or superseded load until ours starts. If a stale one starts late and
+    // claims the reply, its cancellation in OnLoadFailed hands the claim back.
+    if (event == WEBKIT_LOAD_STARTED && tab->nav_pending == 1) tab->nav_pending = 2;
     if (event == WEBKIT_LOAD_FINISHED) {
         TabEvent(tab, "navigation.finished", TabStatus(tab));
-        if (tab->nav_pending && tab->nav_reply) {
+        if (tab->nav_pending == 2 && tab->nav_reply) {
             Reply *reply = tab->nav_reply;
             tab->nav_pending = 0;
             tab->nav_reply = NULL;
@@ -958,14 +1010,19 @@ static gboolean OnLoadFailed(WebKitWebView *view, WebKitLoadEvent event, gchar *
     (void)uri;
     Tab *tab = data;
     if (tab->dead) return FALSE;
-    if (tab->nav_pending && tab->nav_reply) {
+    if (tab->nav_pending == 2 && g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) {
+        tab->nav_pending = 1;
+        return TRUE;
+    }
+    if (tab->nav_pending == 2 && tab->nav_reply) {
         Reply *reply = tab->nav_reply;
         tab->nav_pending = 0;
         tab->nav_reply = NULL;
         Reply_Send(reply, Problem("navigation_failed", error ? error->message : "Navigation failed"));
         return TRUE;
     }
-    return FALSE;
+    // WebKit's own error page would replace the load we are still waiting for.
+    return tab->nav_pending != 0;
 }
 
 static void OnProcessTerminated(WebKitWebView *view, WebKitWebProcessTerminationReason reason, gpointer data) {
@@ -1295,6 +1352,11 @@ static void ClearUploads(Tab *tab) {
     g_ptr_array_set_size(tab->uploads, 0);
 }
 
+static gboolean DropView(gpointer web) {
+    g_object_unref(web);
+    return G_SOURCE_REMOVE;
+}
+
 static void TabDispose(Tab *tab) {
     if (!tab || tab->dead) return;
     tab->dead = 1;
@@ -1341,11 +1403,16 @@ static void TabDispose(Tab *tab) {
         g_clear_object(&tab->ucm);
     }
     if (tab->window) {
+        // This may run inside a signal of the view, which WebKit keeps using after we return.
+        if (tab->web) g_idle_add(DropView, g_object_ref(tab->web));
         gtk_widget_destroy(tab->window);
         tab->window = NULL;
         tab->web = NULL;
     }
-    if (tab->context) g_clear_object(&tab->context);
+    if (tab->context) {
+        g_signal_handlers_disconnect_by_data(tab->context, tab);
+        g_clear_object(&tab->context);
+    }
     if (tab->asset_root >= 0) close(tab->asset_root);
     g_ptr_array_free(tab->console, TRUE);
     g_ptr_array_free(tab->messages, TRUE);
@@ -1357,7 +1424,7 @@ static void TabDispose(Tab *tab) {
     g_free(tab->upload_root);
     g_free(tab->download_dir);
     g_free(tab->profile);
-    g_free(tab);
+    TabUnref(tab);
 }
 
 static guint TabCount(void) {
@@ -1379,7 +1446,12 @@ static void PopupDone(void *ud, JVal *result) {
         } else {
             TabEvent(parent, "popup.opened", result);
         }
+    } else {
+        // Nobody knows this key any more, so nobody could close the tab.
+        TabDispose(FindTab(ctx->key));
+        jfree(result);
     }
+    TabUnref(parent);
     g_free(ctx->key);
     g_free(ctx);
 }
@@ -1397,7 +1469,7 @@ static void Popup(Tab *parent, const char *url) {
     jsetbool(args, "popups", 0);
     if (parent->profile) jsetstr(args, "profile", parent->profile);
     PopupCtx *ctx = g_new0(PopupCtx, 1);
-    ctx->parent = parent;
+    ctx->parent = TabRef(parent);
     ctx->key = g_strdup(uuid);
     Open(uuid, args, "", 15, Reply_New(PopupDone, ctx));
     jfree(args);
@@ -1420,14 +1492,8 @@ static void OpenDone(void *ud, JVal *result) {
     Tab *tab = ctx->tab;
     Reply *reply = ctx->reply;
     int failed = jget(result, "error") != NULL;
-    if (tab && !tab->dead) {
-        if (tab->open_reply == reply) tab->open_reply = NULL;
-        if (failed) {
-            tab->nav_pending = 0;
-            tab->nav_reply = NULL;
-            TabDispose(tab);
-        }
-    }
+    // After a deadline the nav slot still holds this reply; TabDispose releases it.
+    if (failed && tab && !tab->dead) TabDispose(tab);
     Reply_Send(reply, result);
     if (ctx->store) g_object_unref(ctx->store);
     g_free(ctx->url);
@@ -1461,12 +1527,7 @@ static void OpenFilterDone(GObject *source, GAsyncResult *res, gpointer data) {
         const char *message = error ? error->message : "Cannot compile content filter";
         Tab *tab = ctx->tab;
         Reply *reply = ctx->reply;
-        if (tab && !tab->dead) {
-            if (tab->open_reply == reply) tab->open_reply = NULL;
-            tab->nav_pending = 0;
-            tab->nav_reply = NULL;
-            TabDispose(tab);
-        }
+        if (tab && !tab->dead) TabDispose(tab);
         Reply_Send(reply, Failure(message));
         if (error) g_error_free(error);
         if (ctx->store) g_object_unref(ctx->store);
@@ -1550,11 +1611,10 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
     tab->uploads = g_ptr_array_new_with_free_func(g_free);
     tab->downloads = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     tab->offscreen = jgetb(args, "offscreen", 0);
-    tab->open_reply = reply;
+    tab->refs = 1;
     if (root) {
         tab->asset_root = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (tab->asset_root < 0) {
-            g_free(tab->key);
             TabDispose(tab);
             Reply_Send(reply, Failure("Cannot open asset directory"));
             return;
@@ -1562,6 +1622,21 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
     }
     if (!tabs) tabs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     g_hash_table_insert(tabs, g_strdup(key), tab);
+    if (g_strcmp0(jgets(args, "backend"), "auto") == 0) {
+        GUri *u = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
+        const char *host = u ? g_uri_get_host(u) : NULL;
+        char *port = u && g_uri_get_port(u) >= 0 ? g_strdup_printf(":%d", g_uri_get_port(u)) : g_strdup("");
+        char *origin = host && host[0] ? g_strdup_printf("%s://%s%s", g_uri_get_scheme(u), host, port) : g_strdup("about:blank");
+        JVal *data = jobj();
+        jsetstr(data, "reason", "unsupported_feature");
+        jsetstr(data, "detail", "The Scene engine is macOS only");
+        jsetstr(data, "origin", origin);
+        TabEvent(tab, "backend.fallback", data);
+        jsetnum(tab->events->pdata[tab->events->len - 1], "v", 3);
+        g_free(origin);
+        g_free(port);
+        if (u) g_uri_unref(u);
+    }
 
     WebKitWebsiteDataManager *manager;
     if (profile) {
@@ -1657,8 +1732,26 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
 
 // ---- navigation ----
 
+typedef struct {
+    Tab *tab;
+    Reply *timed, *outer;
+} NavCtx;
+
+static void NavDone(void *ud, JVal *result) {
+    NavCtx *ctx = ud;
+    Tab *tab = ctx->tab;
+    // Only the deadline leaves this reply in the slot: release it and stop the load, as macOS does.
+    if (!tab->dead && tab->nav_reply == ctx->timed) {
+        tab->nav_pending = 0;
+        tab->nav_reply = NULL;
+        webkit_web_view_stop_loading(tab->web);
+        Reply_Fail(ctx->timed, "timeout", "Operation timed out");
+    }
+    Reply_Send(ctx->outer, result);
+    g_free(ctx);
+}
+
 static void Navigate(Tab *tab, const char *name, const char *url, double timeout, Reply *reply) {
-    (void)timeout;
     if (strcmp(name, "preview_back") == 0) {
         if (!webkit_web_view_can_go_back(tab->web)) { Reply_Send(reply, Failure("Cannot start navigation")); return; }
     } else if (strcmp(name, "preview_forward") == 0) {
@@ -1675,8 +1768,14 @@ static void Navigate(Tab *tab, const char *name, const char *url, double timeout
         tab->nav_reply = NULL;
         Reply_Send(old, Problem("operation_failed", "Navigation superseded"));
     }
+    // The tab finishes the slot reply on every path, so ctx needs no tab reference.
+    NavCtx *ctx = g_new0(NavCtx, 1);
+    ctx->tab = tab;
+    ctx->outer = reply;
+    ctx->timed = Reply_New(NavDone, ctx);
+    Reply_Deadline(ctx->timed, timeout);
     tab->nav_pending = 1;
-    tab->nav_reply = reply;
+    tab->nav_reply = ctx->timed;
     if (strcmp(name, "preview_back") == 0) webkit_web_view_go_back(tab->web);
     else if (strcmp(name, "preview_forward") == 0) webkit_web_view_go_forward(tab->web);
     else if (strcmp(name, "preview_reload") == 0) webkit_web_view_reload(tab->web);
@@ -1717,7 +1816,6 @@ void WebCall(const char *name, JVal *args, const char *script, Reply *done) {
     }
     if (strcmp(name, "preview_navigate") == 0 || strcmp(name, "preview_back") == 0 ||
         strcmp(name, "preview_forward") == 0 || strcmp(name, "preview_reload") == 0) {
-        Reply_Deadline(done, timeout);
         Navigate(tab, name, jgets(args, "url"), timeout, done);
         return;
     }
@@ -1749,7 +1847,7 @@ void WebCall(const char *name, JVal *args, const char *script, Reply *done) {
     if (strcmp(name, "preview_evaluate") == 0) {
         const char *expression = jgets(args, "expression");
         char *body = g_strdup_printf("return await (\n%s\n);", expression ? expression : "undefined");
-        PageScript(tab, body, jobj(), 0, done);
+        PageScript(tab, body, NULL, 0, done);
         g_free(body);
         return;
     }
@@ -1770,7 +1868,7 @@ void WebCall(const char *name, JVal *args, const char *script, Reply *done) {
         return;
     }
     if (strcmp(name, "preview_capture") == 0) {
-        Capture(tab, jgets(args, "output"), NULL, done);
+        Capture(tab, jgets(args, "output"), NULL, done, done);
         return;
     }
     if (strcmp(name, "preview_wait_for") == 0) {

@@ -123,6 +123,7 @@ typedef struct {
     AVFormatContext *format;
     int video_index, audio_index, audio_tracks;
     double duration, fps;
+    int64_t origin;
     int width, height;
     int rotation_swap;
     const char *codec;
@@ -132,7 +133,7 @@ static void VideoClose(Video *video) {
     if (video->format) avformat_close_input(&video->format);
 }
 
-static int VideoOpen(const char *path, Video *video, char **reason) {
+static int VideoOpen(const char *path, Video *video, const char **reason) {
     memset(video, 0, sizeof *video);
     video->video_index = video->audio_index = -1;
     if (avformat_open_input(&video->format, path, NULL, NULL) < 0) { *reason = "Cannot open media"; return 0; }
@@ -148,9 +149,20 @@ static int VideoOpen(const char *path, Video *video, char **reason) {
             if (video->audio_index < 0) video->audio_index = (int)i;
         }
     }
+    // Like the AVFoundation asset timeline, run from zero to the end of the longest track.
+    // Transport streams have no movie timeline, so their clock starts at the first timestamp.
+    AVFormatContext *format = video->format;
+    if ((format->iformat->flags & AVFMT_TS_DISCONT) && format->start_time != AV_NOPTS_VALUE)
+        video->origin = format->start_time;
     double duration = 0;
-    if (stream->duration != AV_NOPTS_VALUE) duration = stream->duration * av_q2d(stream->time_base);
-    else if (video->format->duration != AV_NOPTS_VALUE) duration = video->format->duration / (double)AV_TIME_BASE;
+    for (unsigned i = 0; i < format->nb_streams; i++) {
+        AVStream *track = format->streams[i];
+        if (track->duration == AV_NOPTS_VALUE || (track != stream && track->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)) continue;
+        int64_t start = track->start_time != AV_NOPTS_VALUE && track->start_time > 0 ? track->start_time : 0;
+        duration = fmax(duration, (start + track->duration) * av_q2d(track->time_base) - video->origin / (double)AV_TIME_BASE);
+    }
+    // Matroska has no track durations. Its file duration already counts from zero.
+    if (duration <= 0 && format->duration != AV_NOPTS_VALUE) duration = format->duration / (double)AV_TIME_BASE;
     AVRational rate = stream->avg_frame_rate;
     if (rate.num <= 0 || rate.den <= 0) rate = stream->r_frame_rate;
     video->duration = duration;
@@ -194,63 +206,54 @@ static AVCodecContext *OpenDecoder(Video *video) {
     return context;
 }
 
-static double FrameTime(AVFrame *frame, AVRational time_base) {
-    int64_t ts = frame->best_effort_timestamp;
-    if (ts == AV_NOPTS_VALUE) ts = frame->pts;
-    if (ts == AV_NOPTS_VALUE) return NAN;
-    return ts * av_q2d(time_base);
-}
-
-// Decode the frame at (or just after) the requested time and convert it to BGRA at target size.
+// Decode the frame shown at the requested time: the last one presented at or before it, or the
+// first frame if the track starts later. actual receives the time of the frame returned.
 static uint8_t *ExtractFrame(Video *video, AVCodecContext *decoder, double second, int target_w, int target_h, double *actual) {
     AVStream *stream = video->format->streams[video->video_index];
-    int64_t target = (int64_t)llround(second / av_q2d(stream->time_base));
+    double tick = av_q2d(stream->time_base);
+    int64_t origin = av_rescale_q(video->origin, AV_TIME_BASE_Q, stream->time_base);
+    // Allow half a millisecond, since containers round frame times to their time base.
+    int64_t target = (int64_t)floor(second / tick + fmin(.5, .0005 / tick)) + origin;
     if (target < 0) target = 0;
-    if (av_seek_frame(video->format, video->video_index, target, AVSEEK_FLAG_BACKWARD) < 0)
-        av_seek_frame(video->format, video->video_index, 0, AVSEEK_FLAG_BACKWARD);
-    avcodec_flush_buffers(decoder);
+    int64_t start = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     AVFrame *chosen = av_frame_alloc();
     int have_chosen = 0;
-    double chosenTime = NAN;
-    double chosenDistance = 1e9;
-    int finished = 0;
-    while (!finished && av_read_frame(video->format, packet) >= 0) {
-        if (packet->stream_index != video->video_index) { av_packet_unref(packet); continue; }
-        if (avcodec_send_packet(decoder, packet) >= 0) {
-            while (avcodec_receive_frame(decoder, frame) == 0) {
-                double t = FrameTime(frame, stream->time_base);
-                if (isfinite(t)) {
-                    double distance = fabs(t - second);
-                    if (distance < chosenDistance || !have_chosen) {
-                        // Prefer the first frame at or after target when times align.
-                        if (!have_chosen || t <= second + 1e-6 || distance < chosenDistance) {
-                            av_frame_unref(chosen);
-                            av_frame_move_ref(chosen, frame);
-                            have_chosen = 1;
-                            chosenTime = FrameTime(chosen, stream->time_base);
-                            chosenDistance = fabs(chosenTime - second);
-                        }
-                        if (chosenTime + 1e-6 >= second) { finished = 1; break; }
-                    }
+    int64_t chosenTime = 0;
+    for (int retry = 0;; retry = 1) {
+        // ponytail: a retry seeks one second before the first frame, which assumes a smaller decode delay.
+        int64_t from = retry ? start - av_rescale_q(AV_TIME_BASE, AV_TIME_BASE_Q, stream->time_base) : target;
+        if (av_seek_frame(video->format, video->video_index, from, AVSEEK_FLAG_BACKWARD) < 0)
+            av_seek_frame(video->format, video->video_index, start, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(decoder);
+        av_frame_unref(chosen);
+        have_chosen = 0;
+        int finished = 0;
+        while (!finished) {
+            int eof = av_read_frame(video->format, packet) < 0;
+            if (!eof && packet->stream_index != video->video_index) { av_packet_unref(packet); continue; }
+            // At end of file, drain the reordered frames the decoder still holds.
+            int sent = avcodec_send_packet(decoder, eof ? NULL : packet);
+            av_packet_unref(packet);
+            while (sent >= 0 && avcodec_receive_frame(decoder, frame) == 0) {
+                int64_t ts = frame->best_effort_timestamp;
+                if (ts == AV_NOPTS_VALUE) ts = frame->pts;
+                if (ts == AV_NOPTS_VALUE) continue;
+                if (have_chosen && ts > target) { finished = 1; break; }
+                if (!have_chosen || ts >= chosenTime) {
+                    av_frame_unref(chosen);
+                    av_frame_move_ref(chosen, frame);
+                    have_chosen = 1;
+                    chosenTime = ts;
                 }
+                if (ts > target) { finished = 1; break; }
             }
+            if (eof) break;
         }
-        av_packet_unref(packet);
-    }
-    if (!have_chosen && !finished) {
-        avcodec_send_packet(decoder, NULL);
-        while (avcodec_receive_frame(decoder, frame) == 0) {
-            double t = FrameTime(frame, stream->time_base);
-            if (isfinite(t) && (!have_chosen || fabs(t - second) < chosenDistance)) {
-                av_frame_unref(chosen);
-                av_frame_move_ref(chosen, frame);
-                have_chosen = 1;
-                chosenDistance = fabs(t - second);
-                chosenTime = t;
-            }
-        }
+        // A seek can land past the shown frame, or where nothing decodes (transport streams seek
+        // by timestamp, not keyframe). Then decode once more from the start of the file.
+        if (retry || (have_chosen && (chosenTime <= target || chosenTime <= start))) break;
     }
     uint8_t *bytes = NULL;
     if (have_chosen) {
@@ -264,7 +267,7 @@ static uint8_t *ExtractFrame(Video *video, AVCodecContext *decoder, double secon
                 int strides[4] = { target_w * 4, 0, 0, 0 };
                 sws_scale(sws, (const uint8_t *const *)chosen->data, chosen->linesize, 0, chosen->height, planes, strides);
                 sws_freeContext(sws);
-                if (actual) *actual = chosenTime;
+                *actual = (chosenTime - origin) * tick;
             }
         }
     }
@@ -385,12 +388,13 @@ static AVCodecContext *OpenEncoder(const char *name, AVCodecParameters *source, 
     context->gop_size = 12;
     context->max_b_frames = 0;
     context->thread_count = 1;
+    context->flags |= AV_CODEC_FLAG_FRAME_DURATION;
     if (global_header) context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (vaapi) {
         context->pix_fmt = AV_PIX_FMT_VAAPI;
         context->profile = strcmp(name, "hevc_vaapi") == 0 ? AV_PROFILE_HEVC_MAIN : AV_PROFILE_H264_HIGH;
         AVBufferRef *frames = av_hwframe_ctx_alloc(hw_device);
-        if (!frames) { avcodec_free_context(&context); *reason = "Cannot allocate hardware frames"; return NULL; }
+        if (!frames) { avcodec_free_context(&context); *reason = g_strdup("Cannot allocate hardware frames"); return NULL; }
         AVHWFramesContext *framesCtx = (AVHWFramesContext *)frames->data;
         framesCtx->format = AV_PIX_FMT_VAAPI;
         framesCtx->sw_format = AV_PIX_FMT_NV12;
@@ -400,7 +404,7 @@ static AVCodecContext *OpenEncoder(const char *name, AVCodecParameters *source, 
         if (av_hwframe_ctx_init(frames) < 0) {
             av_buffer_unref(&frames);
             avcodec_free_context(&context);
-            *reason = "Cannot initialize hardware frames";
+            *reason = g_strdup("Cannot initialize hardware frames");
             return NULL;
         }
         context->hw_frames_ctx = frames;
@@ -417,7 +421,7 @@ static AVCodecContext *OpenEncoder(const char *name, AVCodecParameters *source, 
     }
     if (avcodec_open2(context, codec, NULL) < 0) {
         avcodec_free_context(&context);
-        *reason = "Cannot open video encoder";
+        *reason = g_strdup("Cannot open video encoder");
         return NULL;
     }
     return context;
@@ -431,8 +435,8 @@ typedef struct {
     struct SwrContext *swr;
     AVFrame *vframe, *aframe;
     AVPacket *packet;
-    int64_t vpts, apts;
-    char *error;
+    int64_t vpts, apts, origin, shift;
+    const char *error;
     AVAudioFifo *fifo;
     int vaapi;
 } Sink;
@@ -473,6 +477,18 @@ static int EncodeVideo(Sink *sink, AVFrame *decoded) {
     av_frame_unref(frame);
     frame->width = sink->venc->width;
     frame->height = sink->venc->height;
+    // The encoder uses the source time base, so source timestamps carry over. Fill a missing
+    // one from the nominal rate and keep the sequence strictly increasing for the muxer.
+    int64_t pts = decoded->best_effort_timestamp;
+    int64_t step = FFMAX(1, av_rescale_q(1, av_inv_q(sink->venc->framerate), sink->venc->time_base));
+    if (pts != AV_NOPTS_VALUE) pts += sink->shift - av_rescale_q(sink->origin, AV_TIME_BASE_Q, sink->venc->time_base);
+    if (pts == AV_NOPTS_VALUE) pts = sink->vpts == AV_NOPTS_VALUE ? 0 : sink->vpts + step;
+    else if (sink->vpts != AV_NOPTS_VALUE && sink->vpts - pts > step) {
+        // The clock restarted, as in joined transport streams. Move the rest to follow on.
+        sink->shift += sink->vpts + step - pts;
+        pts = sink->vpts + step;
+    } else if (sink->vpts != AV_NOPTS_VALUE && pts <= sink->vpts) pts = sink->vpts + 1;
+    sink->vpts = pts;
     if (sink->vaapi) {
         frame->format = AV_PIX_FMT_NV12;
         if (av_frame_get_buffer(frame, 0) < 0) { sink->error = "Cannot allocate video frame"; return 0; }
@@ -483,6 +499,8 @@ static int EncodeVideo(Sink *sink, AVFrame *decoded) {
         }
         sws_scale(sink->sws, (const uint8_t *const *)decoded->data, decoded->linesize, 0, decoded->height,
                   frame->data, frame->linesize);
+        frame->pts = pts;
+        frame->duration = decoded->duration;
         AVFrame *hw = av_frame_alloc();
         if (!hw) { sink->error = "Cannot allocate hardware frame"; return 0; }
         int status = av_hwframe_get_buffer(sink->venc->hw_frames_ctx, hw, 0);
@@ -492,7 +510,8 @@ static int EncodeVideo(Sink *sink, AVFrame *decoded) {
             sink->error = "Cannot upload hardware frame";
             return 0;
         }
-        hw->pts = sink->vpts++;
+        hw->pts = frame->pts;
+        hw->duration = frame->duration;
         int sent = avcodec_send_frame(sink->venc, hw);
         av_frame_free(&hw);
         if (sent < 0) { sink->error = "Encoder rejected video frame"; return 0; }
@@ -507,14 +526,15 @@ static int EncodeVideo(Sink *sink, AVFrame *decoded) {
     }
     sws_scale(sink->sws, (const uint8_t *const *)decoded->data, decoded->linesize, 0, decoded->height,
               frame->data, frame->linesize);
-    frame->pts = sink->vpts++;
+    frame->pts = pts;
+    frame->duration = decoded->duration;
     if (avcodec_send_frame(sink->venc, frame) < 0) { sink->error = "Encoder rejected video frame"; return 0; }
     return WriteReady(sink);
 }
 
 static int DrainAudio(Sink *sink) {
     int frame_size = sink->aenc->frame_size > 0 ? sink->aenc->frame_size : 1024;
-    while (av_audio_fifo_size(sink->fifo) >= frame_size || (sink->apts >= 0 && 0)) {
+    while (av_audio_fifo_size(sink->fifo) >= frame_size) {
         AVFrame *frame = sink->aframe;
         av_frame_unref(frame);
         frame->format = sink->aenc->sample_fmt;
@@ -531,10 +551,15 @@ static int DrainAudio(Sink *sink) {
     return 1;
 }
 
-static int EncodeAudio(Sink *sink, AVFrame *decoded) {
-    int out_rate = sink->aenc->sample_rate;
-    int capacity = av_rescale_rnd(swr_get_delay(sink->swr, decoded->sample_rate) + decoded->nb_samples,
-        out_rate, decoded->sample_rate, AV_ROUND_UP);
+// A NULL frame flushes the samples still inside the resampler.
+static int EncodeAudio(Sink *sink, AVFrame *decoded, AVRational time_base) {
+    // Start at the first decoded sample's time so a late or early audio track keeps its offset.
+    if (decoded && sink->apts == AV_NOPTS_VALUE) {
+        int64_t ts = decoded->best_effort_timestamp;
+        sink->apts = ts == AV_NOPTS_VALUE ? 0 : av_rescale_q(ts, time_base, sink->aenc->time_base) -
+            av_rescale_q(sink->origin, AV_TIME_BASE_Q, sink->aenc->time_base);
+    }
+    int capacity = swr_get_out_samples(sink->swr, decoded ? decoded->nb_samples : 0);
     if (capacity < 1) capacity = 1;
     uint8_t **out = NULL;
     int line_size = 0;
@@ -544,7 +569,7 @@ static int EncodeAudio(Sink *sink, AVFrame *decoded) {
         return 0;
     }
     int converted = swr_convert(sink->swr, out, capacity,
-        (const uint8_t **)decoded->data, decoded->nb_samples);
+        decoded ? (const uint8_t **)decoded->data : NULL, decoded ? decoded->nb_samples : 0);
     if (converted < 0) { sink->error = "Cannot convert audio"; av_freep(&out[0]); av_freep(&out); return 0; }
     if (converted > 0) av_audio_fifo_write(sink->fifo, (void **)out, converted);
     av_freep(&out[0]);
@@ -576,6 +601,8 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     char *reason = NULL;
     Sink sink;
     memset(&sink, 0, sizeof sink);
+    sink.vpts = sink.apts = AV_NOPTS_VALUE;
+    sink.origin = video->origin;
     AVCodecContext *vdec = NULL, *adec = NULL;
     AVPacket *packet = av_packet_alloc();
     AVFrame *decoded = av_frame_alloc(), *adecoded = av_frame_alloc();
@@ -595,7 +622,8 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     const char *encoderName = vaapi ? (hevc ? "hevc_vaapi" : "h264_vaapi") : (hevc ? "libx265" : "libx264");
     AVRational rate = vstream->avg_frame_rate;
     if (rate.num <= 0 || rate.den <= 0) rate = (AVRational){ 30, 1 };
-    AVRational vtime = (AVRational){ rate.den, rate.num };
+    // Keep the source clock: a 1/fps base drops start offsets and variable frame rate gaps.
+    AVRational vtime = vstream->time_base;
     sink.venc = OpenEncoder(encoderName, vstream->codecpar, vtime, rate, bitrate, header, args, vaapi, hw_device, &reason);
     if (!sink.venc) goto failed;
     sink.vaapi = vaapi;
@@ -649,16 +677,17 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
         if (!decoder) { reason = g_strdup("Missing video decoder"); goto failed; }
         vdec = avcodec_alloc_context3(decoder);
         avcodec_parameters_to_context(vdec, stream->codecpar);
+        vdec->pkt_timebase = stream->time_base;
         if (avcodec_open2(vdec, decoder, NULL) < 0) { reason = g_strdup("Cannot open video decoder"); goto failed; }
         if (astream) {
             const AVCodec *adecoder = avcodec_find_decoder(astream->codecpar->codec_id);
             if (!adecoder) { reason = g_strdup("Missing audio decoder"); goto failed; }
             adec = avcodec_alloc_context3(adecoder);
             avcodec_parameters_to_context(adec, astream->codecpar);
+            adec->pkt_timebase = astream->time_base;
             if (avcodec_open2(adec, adecoder, NULL) < 0) { reason = g_strdup("Cannot open audio decoder"); goto failed; }
         }
     }
-    if (avformat_seek_file(input, -1, INT64_MIN, 0, 0, 0) < 0) av_seek_frame(input, -1, 0, AVSEEK_FLAG_BACKWARD);
     for (;;) {
         if (av_read_frame(input, packet) < 0) {
             avcodec_send_packet(vdec, NULL);
@@ -671,10 +700,11 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
                 }
                 if (adec) while (avcodec_receive_frame(adec, adecoded) == 0) {
                     have = 1;
-                    if (!EncodeAudio(&sink, adecoded)) goto failed;
+                    if (!EncodeAudio(&sink, adecoded, astream->time_base)) goto failed;
                 }
                 if (!have) break;
             }
+            if (adec && !EncodeAudio(&sink, NULL, astream->time_base)) goto failed;
             break;
         }
         if (packet->stream_index == video->video_index) {
@@ -685,7 +715,7 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
         } else if (astream && packet->stream_index == video->audio_index) {
             if (adec && avcodec_send_packet(adec, packet) >= 0)
                 while (avcodec_receive_frame(adec, adecoded) == 0) {
-                    if (!EncodeAudio(&sink, adecoded)) { av_packet_unref(packet); goto failed; }
+                    if (!EncodeAudio(&sink, adecoded, astream->time_base)) { av_packet_unref(packet); goto failed; }
                 }
         }
         av_packet_unref(packet);
@@ -693,18 +723,17 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     if (sink.aenc && sink.fifo) {
         int remaining = av_audio_fifo_size(sink.fifo);
         if (remaining > 0) {
-            int frame_size = sink.aenc->frame_size > 0 ? sink.aenc->frame_size : 1024;
+            // The AAC encoder takes a short last frame, so the track ends with the source.
             AVFrame *frame = sink.aframe;
             av_frame_unref(frame);
             frame->format = sink.aenc->sample_fmt;
             frame->sample_rate = sink.aenc->sample_rate;
             av_channel_layout_copy(&frame->ch_layout, &sink.aenc->ch_layout);
-            frame->nb_samples = frame_size;
+            frame->nb_samples = remaining;
             if (av_frame_get_buffer(frame, 0) < 0) { reason = g_strdup("Cannot allocate audio frame"); goto failed; }
-            av_samples_set_silence(frame->data, 0, frame_size, sink.aenc->ch_layout.nb_channels, sink.aenc->sample_fmt);
             av_audio_fifo_read(sink.fifo, (void **)frame->data, remaining);
             frame->pts = sink.apts;
-            sink.apts += frame_size;
+            sink.apts += remaining;
             if (avcodec_send_frame(sink.aenc, frame) < 0) { reason = g_strdup("Encoder rejected audio frame"); goto failed; }
             if (!WriteReady(&sink)) goto failed;
         }
@@ -763,9 +792,14 @@ static JVal *Transcode(Video *video, JVal *args) {
     JVal *result = TranscodeRun(video, args, path, temp, codecName, bitrate, 1, &reason);
     if (!result) {
         // Hardware encoders are optional: fall back to software when VAAPI is unavailable.
+        // Reopen the input: a seek to zero skips audio that starts before the first video keyframe.
         g_free(reason);
         reason = NULL;
-        result = TranscodeRun(video, args, path, temp, codecName, bitrate, 0, &reason);
+        const char *problem = "Cannot open media";
+        VideoClose(video);
+        if (VideoOpen(jgets(args, "path"), video, &problem))
+            result = TranscodeRun(video, args, path, temp, codecName, bitrate, 0, &reason);
+        else reason = g_strdup(problem);
     }
     unlink(temp);
     g_free(temp);
@@ -787,7 +821,7 @@ JVal *MediaCall(const char *name, JVal *args) {
         if (image) { g_free(path); return image; }
     }
     Video video;
-    char *reason = NULL;
+    const char *reason = NULL;
     if (!VideoOpen(path, &video, &reason)) { g_free(path); return Failure(reason ? reason : "Cannot open media"); }
     JVal *result = NULL;
     if (strcmp(name, "film_frames") == 0) result = Frames(&video, args);

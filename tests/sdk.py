@@ -11,6 +11,8 @@ import zipfile
 
 DARWIN = sys.platform == 'darwin'
 RPATH = '@loader_path/lib' if DARWIN else '$ORIGIN/lib'
+# Linux links no Scene kernel, so its catalog omits these documented tools.
+SCENE = {'scene_query', 'scene_diff', 'scene_audit', 'tab_fork', 'clock_step', 'scene_render'}
 
 from integration import site
 
@@ -93,7 +95,8 @@ def main():
         results = (package / 'README.md').read_text().split('## Tool results\n', 1)[1]
         documented = {name for line in results.splitlines() if line.startswith('| `')
                       for name in re.findall(r'`([^`]+)`', line.split('|')[1])}
-        assert documented == names, documented ^ names
+        assert len(catalog) == (30 if DARWIN else 24)
+        assert documented == names | (set() if DARWIN else SCENE), documented ^ names
         run(package, 'clang', '-Wall', '-Wextra', '-Werror', 'examples/catalog.c',
             '-Iinclude', '-Llib', '-lbnk', f'-Wl,-rpath,{RPATH}', '-o', 'catalog')
         assert json.loads(run(package, './catalog')) == catalog

@@ -51,14 +51,16 @@ JVal *Failure(const char *reason);
 
 typedef struct Reply Reply;
 typedef void (*ReplyFn)(void *ud, JVal *result);
-struct Reply { ReplyFn fn; void *ud; int closed; guint timer; const char *tcode, *treason; };
+struct Reply { ReplyFn fn; void *ud; int closed, refs; guint timer; const char *tcode, *treason; };
 
+// The producer calls Reply_Send or Reply_Fail exactly once, even after a deadline
+// fired: that final call releases the reply, so its holder may read closed until then.
 Reply *Reply_New(ReplyFn fn, void *ud);
-// Send once. The reply owns the result afterwards.
+// Send once. The reply owns the result afterwards and drops it if already completed.
 void Reply_Send(Reply *reply, JVal *result);
 // Fail the reply with Problem(code, reason) unless it already completed.
 void Reply_Fail(Reply *reply, const char *code, const char *reason);
-// Deliver a timeout Problem after seconds unless the reply completed.
+// Deliver a timeout Problem after seconds, rounded up to whole milliseconds, unless the reply completed.
 void Reply_Deadline(Reply *reply, double seconds);
 void Reply_DeadlineMsg(Reply *reply, double seconds, const char *code, const char *reason);
 uint64_t StoreBytes(const void *bytes, size_t length);

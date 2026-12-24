@@ -1,4 +1,5 @@
 #include "bnk.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,42 +66,52 @@ Reply *Reply_New(ReplyFn fn, void *ud) {
     Reply *reply = g_new0(Reply, 1);
     reply->fn = fn;
     reply->ud = ud;
+    reply->refs = 1;
     return reply;
 }
 
+static void Reply_Unref(gpointer data) {
+    Reply *reply = data;
+    if (--reply->refs == 0) g_free(reply);
+}
+
+// The caller holds a reference for the whole call, so fn may release others.
 static void Reply_Deliver(Reply *reply, JVal *result) {
     if (reply->closed) { jfree(result); return; }
     reply->closed = 1;
     if (reply->timer) {
-        g_source_remove(reply->timer);
+        guint timer = reply->timer;
         reply->timer = 0;
+        g_source_remove(timer);
     }
-    ReplyFn fn = reply->fn;
-    void *ud = reply->ud;
-    g_free(reply);
-    fn(ud, result);
+    reply->fn(reply->ud, result);
 }
 
-void Reply_Send(Reply *reply, JVal *result) { Reply_Deliver(reply, result); }
+void Reply_Send(Reply *reply, JVal *result) {
+    Reply_Deliver(reply, result);
+    Reply_Unref(reply);
+}
 
 void Reply_Fail(Reply *reply, const char *code, const char *reason) {
-    if (reply->closed) return;
-    Reply_Deliver(reply, Problem(code, reason));
+    Reply_Send(reply, reply->closed ? NULL : Problem(code, reason));
 }
 
 static gboolean Reply_Expire(gpointer data) {
     Reply *reply = data;
     reply->timer = 0;
-    if (!reply->closed) Reply_Deliver(reply, Problem(reply->tcode, reply->treason));
+    Reply_Deliver(reply, Problem(reply->tcode, reply->treason));
     return G_SOURCE_REMOVE;
 }
 
 void Reply_DeadlineMsg(Reply *reply, double seconds, const char *code, const char *reason) {
     if (reply->closed || reply->timer) return;
-    if (seconds < 0) seconds = 0;
+    double ms = ceil(seconds * 1000.0);
     reply->tcode = code;
     reply->treason = reason;
-    reply->timer = g_timeout_add((guint)seconds * 1000u + 1u, Reply_Expire, reply);
+    reply->refs++;
+    // The timer holds a reference until it fires or Reply_Deliver removes it.
+    reply->timer = g_timeout_add_full(G_PRIORITY_DEFAULT, ms > 0 ? (ms < G_MAXUINT ? (guint)ms : G_MAXUINT) : 0,
+                                      Reply_Expire, reply, Reply_Unref);
 }
 
 void Reply_Deadline(Reply *reply, double seconds) {
@@ -129,7 +140,8 @@ static gpointer MediaWorker(gpointer data) {
     MediaJob *job = data;
     JVal *result = MediaCall(job->name, job->args);
     job->result = result ? result : Failure("Missing media result");
-    g_main_context_invoke(NULL, MediaDeliver, job);
+    // Always queue: g_main_context_invoke can run inline on this thread, without waking the main loop.
+    g_idle_add_full(G_PRIORITY_DEFAULT, MediaDeliver, job, NULL);
     return NULL;
 }
 

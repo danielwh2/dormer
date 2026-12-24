@@ -18,7 +18,7 @@ JSONL
 
 | Concern | Start here |
 | --- | --- |
-| Names, required fields and descriptions | `web/tools.blood`, `media/tools.blood` |
+| Names, required fields and descriptions | `web/tools.blood`, `media/tools.blood`, `scene/tools.blood` |
 | Property schemas, types, duplicate and unknown keys | `contract/tool.blood` |
 | CLI, JSON lines, MCP, exported C symbols | `cli/main.blood`, `runtime/mcp.blood`, `cabi/abi.blood` |
 | Catalog and dispatch | `registry/registry.blood` → `runtime/kit.blood` → `runtime/native/host.m` |
@@ -30,7 +30,7 @@ JSONL
 | Screenshot encoding and media | `runtime/native/snapshot.m`, `runtime/native/media.m` |
 | Consumer bindings and distribution | `sdk/Sources`, `sdk/python`, `sdk/node`, `examples`, `sdk/package.py` |
 
-`workspace.blood` lists the packages. `runtime/package.blood` owns native sources, frameworks and libraries. The CLI and C ABI both call `kit.call`. Keep host-specific policy and credentials in the consuming application.
+`workspace.blood` lists the packages. `registry.entries()` registers the Scene tools only on macOS, where `scene_bridge.m` and the Rust kernel are linked, so Linux lists 24 tools. `runtime/package.blood` owns native sources, frameworks and libraries. The CLI and C ABI both call `kit.call`. Keep host-specific policy and credentials in the consuming application.
 
 ## Change a tool
 
