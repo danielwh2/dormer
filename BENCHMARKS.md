@@ -1,6 +1,8 @@
 # Phase 1 measurements
 
-The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.2 and Python 3.9.6. All sizes use decimal MB. The release CLI measured 5,151,296 bytes, the dylib 4,928,041 bytes and the SDK ZIP 9,924,715 bytes. The [earlier WebKit-only receipts](bench/receipts-v2.json) describe a different build.
+The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.2 and Python 3.9.6. All sizes use decimal MB. The release CLI measured 5,201,395 bytes, the dylib 4,961,132 bytes and the SDK ZIP 9,996,333 bytes. The [earlier WebKit-only receipts](bench/receipts-v2.json) describe a different build.
+
+This run includes the timer precision fix and replaces one recorded before it. Chromium and Electron launches were also 12% and 14% faster than in the previous run, so do not credit the lower times to the fix. Machine conditions are the likelier cause. The Metal, Lightpanda and other checks near the end were recorded before the fix and have not been repeated.
 
 ## Reproduce
 
@@ -16,22 +18,22 @@ The seeded audit requires the specific nodes for an overlapping pair, clipped te
 
 | Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, ms | After capture, MB |
 | --- | ---: | ---: | ---: | ---: |
-| Scene | 23.24 | 10.18 | 1.05 | 27.66 |
-| WebKit | 249.38 | 28.19 | 8.02 | 61.40 |
-| Chromium | 202.11 | 99.28 | 83.44 | 75.46 |
-| Electron | 406.29 | 128.30 | 105.35 | 391.81 |
+| Scene | 19.25 | 8.69 | 0.94 | 27.93 |
+| WebKit | 208.10 | 23.93 | 7.00 | 61.81 |
+| Chromium | 177.81 | 95.00 | 83.18 | 75.16 |
+| Electron | 349.97 | 117.60 | 99.24 | 387.22 |
 
 Four trials rotate launch order. Each uses a fresh process and the same 60-card HTML at 800×450 CSS px. Scene reads a pinned local file via `kit://app/`. The others use loopback HTTP. Timings include driver communication, JSON decoding and a 1600×900 PNG. System caches stay warm. Prepared runs capture a blank page first and time navigation through receipt of the next PNG. Each driver checks the decoded pixel hash against its own initial capture. Pixels differ across engines.
 
-Repeat times pool eight additional captures per trial. Scene may reuse the last encoded PNG for the same frame and marks. A [separate C ABI test](bench/scene-receipts.json) forces eight new frame IDs by stepping manual time on the static dashboard. Median fresh raster and PNG delivery took 5.85 ms, excluding the tick. The first render after a query took 6.94 ms in that already loaded process. Fork, CSS edit, query and diff took 5.43 ms median over eight trials. The source stayed unchanged.
+Repeat times pool eight additional captures per trial. Scene may reuse the last encoded PNG for the same frame and marks. A [separate C ABI test](bench/scene-receipts.json) forces eight new frame IDs by stepping manual time on the static dashboard. Median fresh raster and PNG delivery took 4.65 ms, excluding the tick. The first render after a query took 6.16 ms in that already loaded process. Fork, CSS edit, query and diff took 4.37 ms median over eight trials. The source stayed unchanged.
 
 ### Process launch and memory
 
-The three Scene launch-to-query samples were 16.578, 15.363, 16.698 ms, median 16.58 ms. These include process creation, open and a 60-node query. One tab used 5.57 MB before drawing and five tabs used 6.98 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
+The three Scene launch-to-query samples were 15.248, 13.447, 14.041 ms, median 14.04 ms. These include process creation, open and a 60-node query. One tab used 5.62 MB before drawing and five tabs used 6.83 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
 
 Physical footprint comes from `/usr/bin/footprint`. The post-capture sample waits 250 ms and includes child processes plus newly observed WebKit helpers. Other WebKit clients can affect attribution. Standalone Dormer registers `WebKitDebugAcceleratedDrawingEnabled=false`, an undocumented preference that WebKit may ignore. Use `DORMER_SYSTEM_DRAWING=1` to test system defaults.
 
-The five-page loopback barrier measured 101.46 MB in WebKit and 160.46 MB in Chromium. The separate launch, inspect, trusted click and capture workflow took 263.62 ms and 196.05 ms respectively. Scene input is synthetic and excluded from the trusted click comparison.
+The five-page loopback barrier measured 102.91 MB in WebKit and 160.54 MB in Chromium. The separate launch, inspect, trusted click and capture workflow took 226.44 ms and 187.99 ms respectively. Scene input is synthetic and excluded from the trusted click comparison.
 
 ## Media
 
@@ -46,10 +48,12 @@ The file workflow uses a separate 12-second, 1280×720 H.264 fixture. Three tria
 
 | File operation | Dormer, ms | FFmpeg, ms |
 | --- | ---: | ---: |
-| One frame | 93.39 | 60.68 |
-| 12-frame sheet | 167.09 | 548.21 |
-| H.264 | 919.58 | 980.35 |
-| HEVC | 666.14 | 707.89 |
+| One frame | 79.72 | 55.23 |
+| 12-frame sheet | 154.19 | 759.52 |
+| H.264 | 893.76 | 936.57 |
+| HEVC | 647.44 | 672.42 |
+
+FFmpeg’s sheet median was 548.21 ms in the previous run. This run’s three samples ranged from 636 to 762 ms, so treat that gap as noisy.
 
 The frame seek is at 6.5 s. Dormer labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Hardware transcodes target 6 Mb/s and must produce 360 frames at 30 fps. Both encoders prioritize speed over quality: Dormer by default, FFmpeg through `-prio_speed 1`. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
 

@@ -123,16 +123,16 @@ with Session() as kit, kit.prepare(width=800, height=450) as tab:
 
 ## M4 Pro benchmarks
 
-The [Phase 1 run](BENCHMARKS.md) measured a 5.15 MB CLI and a 9.92 MB SDK ZIP. Scene opened and queried the local dashboard in 16.58 ms median from process launch. With no rasterization, one tab used 5.57 MB and five used 6.98 MB.
+The [Phase 1 run](BENCHMARKS.md) measured a 5.20 MB CLI and a 10.00 MB SDK ZIP. Scene opened and queried the local dashboard in 14.04 ms median from process launch. With no rasterization, one tab used 5.62 MB and five used 6.83 MB.
 
 | Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, ms | After capture, MB |
 | --- | ---: | ---: | ---: | ---: |
-| Scene | 23.24 | 10.18 | 1.05 | 27.66 |
-| WebKit | 249.38 | 28.19 | 8.02 | 61.40 |
-| Chromium | 202.11 | 99.28 | 83.44 | 75.46 |
-| Electron | 406.29 | 128.30 | 105.35 | 391.81 |
+| Scene | 19.25 | 8.69 | 0.94 | 27.93 |
+| WebKit | 208.10 | 23.93 | 7.00 | 61.81 |
+| Chromium | 177.81 | 95.00 | 83.18 | 75.16 |
+| Electron | 349.97 | 117.60 | 99.24 | 387.22 |
 
-Scene loads trusted local HTML. WebKit, Chromium and Electron load the same bytes over loopback. Repeat requests can reuse Scene’s last PNG. Fresh Scene rendering took 5.85 ms median through the in-process C ABI. See [raw samples](bench/receipts.json) for the fixture, driver and pixel checks.
+Scene loads trusted local HTML. WebKit, Chromium and Electron load the same bytes over loopback. Repeat requests can reuse Scene’s last PNG. Fresh Scene rendering took 4.65 ms median through the in-process C ABI. See [raw samples](bench/receipts.json) for the fixture, driver and pixel checks.
 
 ## Build from source
 
