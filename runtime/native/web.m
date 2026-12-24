@@ -303,7 +303,7 @@ static void OpenWK(NSString *key, Object args, NSString *hook, double timeout, O
         [rules addObject:@{@"trigger":@{@"url-filter":filter},@"action":block}];
     }
     NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:rules options:0 error:nil] encoding:NSUTF8StringEncoding];
-    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"bnk.assets.v2" encodedContentRuleList:json completionHandler:^(WKContentRuleList *list, NSError *error) {
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"dormer.assets.v2" encodedContentRuleList:json completionHandler:^(WKContentRuleList *list, NSError *error) {
         if (!list) return compiled(Failure(error.localizedDescription));
         [config.userContentController addContentRuleList:list];
         compiled(@{});

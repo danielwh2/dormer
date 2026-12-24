@@ -31,7 +31,7 @@ def check_scene(package):
 
 def check_python(package, url, output, catalog):
     sys.path.insert(0, str(package / 'python'))
-    from dormer import KitError, Session
+    from dormer import DormerError, Session
     with Session() as kit:
         assert kit.tools() == catalog
         with kit.prepare(width=640, height=360) as tab:
@@ -41,14 +41,14 @@ def check_python(package, url, output, catalog):
             assert width >= 640 and width * 360 == height * 640
             try:
                 tab.call('preview_resize', width=0, height=42)
-            except KitError as error:
+            except DormerError as error:
                 assert error.tool == 'preview_resize'
             else:
                 raise AssertionError('Invalid viewport accepted')
             assert tab.call('preview_status')['viewport']['width'] == 640
         try:
             tab.evaluate('1')
-        except KitError:
+        except DormerError:
             pass
         else:
             raise AssertionError('Closed tab still usable')

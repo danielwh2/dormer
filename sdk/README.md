@@ -126,7 +126,7 @@ with Session() as kit, kit.prepare(width=800, height=450) as tab:
     snapshot = tab.call('preview_snapshot')
 ```
 
-When you already know the URL, use `kit.open(url)` directly. `prepare()` opens and captures `about:blank` before your first navigation. Local roots and origin locks require a concrete initial URL. Call `kit.call('film_frames', path=movie, seconds=[1.5])` for a single frame. `KitError` carries `tool`, `code` and `message`. Context managers release tabs and stop the process.
+When you already know the URL, use `kit.open(url)` directly. `prepare()` opens and captures `about:blank` before your first navigation. Local roots and origin locks require a concrete initial URL. Call `kit.call('film_frames', path=movie, seconds=[1.5])` for a single frame. `DormerError` carries `tool`, `code` and `message`. Context managers release tabs and stop the process.
 
 ## Agent configuration
 
