@@ -6,7 +6,13 @@ void Append(NSMutableArray *events, id entry) {
 }
 
 static NSMutableDictionary<NSString *,BNKTab *> *tabs;
+BOOL BNKCanAddTab(NSString *key) {
+    if (tabs[key] || tabs.count >= 32) return NO;
+    Object scene = SceneRustCall(@"scene_has_tab", @{@"tabId":key});
+    return !scene[@"error"] && ![scene[@"present"] boolValue] && tabs.count + [scene[@"count"] unsignedIntegerValue] < 32;
+}
 NSView *BNKView(NSString *tab) { return tabs[tab ?: @"default"].web; }
+BNKTab *BNKTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
 
 @implementation BNKTab
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -20,10 +26,14 @@ NSView *BNKView(NSString *tab) { return tabs[tab ?: @"default"].web; }
 - (void)event:(NSString *)type data:(Object)data {
     Append(_events,@{@"type":type,@"tabId":_key,@"data":data,@"v":@2});
 }
+- (void)eventV3:(NSString *)type data:(Object)data {
+    Append(_events,@{@"type":type,@"tabId":_key,@"data":data,@"v":@3});
+}
 - (Object)status {
     return @{@"tabId":_key, @"url":_web.URL.absoluteString ?: @"", @"title":_web.title ?: @"",
         @"loading":@(_web.loading), @"viewport":@{@"width":@(_web.bounds.size.width),@"height":@(_web.bounds.size.height)},
-        @"visible":@((BOOL)(_window.visible && !_offscreen)),@"offscreen":@(_offscreen),@"handoff":@(_handoff)};
+        @"visible":@((BOOL)(_window.visible && !_offscreen)),@"offscreen":@(_offscreen),@"handoff":@(_handoff),
+        @"backend":_backend ?: @"wk", @"clockMode":_clockMode ?: @"live"};
 }
 - (void)dispose {
     BNKCancelTransfers(self);
@@ -74,8 +84,9 @@ static void Configure(BNKTab *tab, WKWebViewConfiguration *config, NSRect rect, 
 }
 
 void Popup(BNKTab *parent, NSURL *url) {
-    if (!parent.popups || parent.local || tabs.count >= 32 || !Permitted(url,parent.origin,NO)) return;
+    if (!parent.popups || parent.local || !Permitted(url,parent.origin,NO)) return;
     BNKTab *child = NewTab(NSUUID.UUID.UUIDString);
+    if (!BNKCanAddTab(child.key)) return;
     child.origin = parent.origin;
     child.persistent = parent.persistent;
     WKWebViewConfiguration *config = parent.web.configuration;
@@ -89,13 +100,30 @@ void Popup(BNKTab *parent, NSURL *url) {
 }
 
 static void Open(NSString *key, Object args, NSString *hook, double timeout, Reply done) {
-    if (tabs[key] || tabs.count >= 32) return done(Failure(@"Duplicate tab or tab limit reached"));
+    if (!BNKCanAddTab(key)) return done(Failure(@"Duplicate tab or tab limit reached"));
     NSURL *url = [NSURL URLWithString:args[@"url"]];
     NSString *root = args[@"root"];
     if (!Permitted(url,nil,root != nil)) return done(Failure(@"Expected HTTP(S), about:blank or kit://app/ with root"));
     if ([args[@"lockOrigin"] boolValue] && [url.absoluteString isEqual:@"about:blank"])
         return done(Failure(@"An origin lock requires a concrete origin"));
     if (root && (!root.isAbsolutePath || args[@"profile"])) return done(Failure(@"Local tabs need an absolute root and ephemeral profile"));
+    NSString *requestedBackend = args[@"backend"] ?: @"wk";
+    Object fallback = nil;
+    if (![requestedBackend isEqual:@"wk"]) {
+        Object check = SceneRustCall(@"scene_can_open", args);
+        if (check[@"error"]) return done(check);
+        if ([check[@"ok"] boolValue]) {
+            Object result = SceneRustCall(@"preview_open", args);
+            if (![result[@"fallback"] boolValue]) return done(result);
+            fallback = result;
+        } else {
+            fallback = check;
+        }
+        if (![requestedBackend isEqual:@"auto"])
+            return done(Problem(@"unsupported_backend", fallback[@"detail"] ?: @"Unsupported Scene option"));
+    }
+    if ([args[@"clock"] isEqual:@"manual"])
+        return done(Problem(@"unsupported_backend", @"Manual deterministic clock requires backend='scene'"));
     WKWebsiteDataStore *store;
     if (args[@"profile"]) {
         NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:args[@"profile"]];
@@ -113,6 +141,14 @@ static void Open(NSString *key, Object args, NSString *hook, double timeout, Rep
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     config.websiteDataStore = store;
     BNKTab *tab = NewTab(key);
+    tab.backend = @"wk";
+    tab.clockMode = @"live";
+    if (fallback) {
+        NSString *port = url.port ? [@":" stringByAppendingString:url.port.stringValue] : @"";
+        NSString *origin = url.host.length ? [NSString stringWithFormat:@"%@://%@%@", url.scheme, url.host, port] : @"about:blank";
+        [tab eventV3:@"backend.fallback" data:@{@"reason":fallback[@"reason"] ?: @"unsupported_feature",
+            @"detail":fallback[@"detail"] ?: @"routed_to_wk", @"origin":origin}];
+    }
     tab.persistent = args[@"profile"] != nil;
     tab.popups = [args[@"popups"] boolValue];
     tab.uploadRoot = args[@"uploadRoot"];
@@ -168,7 +204,7 @@ void WebCall(NSString *name, Object args, NSString *script, Reply done) {
     BNKTab *tab = tabs[key];
     double timeout = [args[@"timeoutMs"] ?: @15000 doubleValue] / 1000;
     if ([name isEqual:@"preview_open"]) return Open(key,args,script,timeout,done);
-    if (!tab) return done(Problem(@"unknown_tab",@"Unknown tab"));
+    if (!tab) return done(SceneRustCall(name,args));
     if ([name isEqual:@"preview_status"]) return done(tab.status);
     if ([name isEqual:@"preview_close"]) { [tab dispose]; return done(@{@"closed":key}); }
     if ([name isEqual:@"preview_handoff"]) return done(Handoff(tab,[args[@"show"] boolValue]));

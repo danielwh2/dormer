@@ -14,6 +14,7 @@ extern id<WKURLSchemeHandler> Assets(NSString *path);
 @property(strong) WKNavigation *pending;
 @property BOOL persistent, offscreen, handoff, popups;
 @property(strong) NSMutableArray *events;
+@property(copy) NSString *backend, *clockMode;
 @property(copy) Reply navigation, uploadReply;
 @property(strong) NSURL *upload;
 @property(copy) NSString *uploadRoot, *downloadDirectory;
@@ -22,6 +23,7 @@ extern id<WKURLSchemeHandler> Assets(NSString *path);
 - (Object)status;
 - (void)dispose;
 - (void)event:(NSString *)type data:(Object)data;
+- (void)eventV3:(NSString *)type data:(Object)data;
 @end
 @interface BNKTab (Network) <WKNavigationDelegate>
 - (void)cookies:(id)values done:(Reply)done;
@@ -32,6 +34,9 @@ extern id<WKURLSchemeHandler> Assets(NSString *path);
 - (void)acceptDownload:(WKDownload *)download;
 - (Object)prepareUpload:(NSString *)name;
 @end
+Object SceneRustCall(NSString *name, Object args);
+BOOL BNKCanAddTab(NSString *key);
+BNKTab *BNKTabForKey(NSString *key);
 BOOL Local(NSURL *url);
 BOOL Permitted(NSURL *url, NSURL *origin, BOOL local);
 void Append(NSMutableArray *list, id value);

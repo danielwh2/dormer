@@ -1,14 +1,15 @@
 Package {
     name: "kit"
     caps: []
-    deps: [Dep { name: "registry" }, Dep { name: "contract" }]
+    deps: [Dep { name: "registry" }, Dep { name: "contract" }, Dep { name: "web" }]
     ffi: Ffi {
         symbols: ["bnk_host_*"]
         macos: Link {
-            c_sources: ["native/host.m", "native/stream.m", "native/scheme.m", "native/web.m", "native/windows.m", "native/input.m", "native/perception.m", "native/network.m", "native/files.m", "native/snapshot.m", "native/media.m"]
+            c_sources: ["native/host.m", "native/stream.m", "native/scheme.m", "native/web.m", "native/windows.m", "native/input.m", "native/perception.m", "native/network.m", "native/files.m", "native/snapshot.m", "native/media.m", "native/scene_bridge.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            libs: ["z"]
-            frameworks: ["Foundation", "AppKit", "WebKit", "AVFoundation", "VideoToolbox", "CoreMedia", "CoreVideo", "CoreGraphics", "CoreText", "ImageIO", "UniformTypeIdentifiers"]
+            ld_flags: ["-Lengine/target/release"]
+            libs: ["z", "bnk_scene"]
+            frameworks: ["Foundation", "AppKit", "WebKit", "AVFoundation", "VideoToolbox", "CoreMedia", "CoreVideo", "CoreGraphics", "CoreText", "IOSurface", "CoreFoundation", "ImageIO", "UniformTypeIdentifiers"]
         }
     }
 }

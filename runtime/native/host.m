@@ -98,6 +98,7 @@ NSData *Encoded(Object result) {
 void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Reply done) {
     @try {
         if ([domain isEqual:@"web"]) return WebCall(name,args,script,done);
+        if ([domain isEqual:@"scene"]) return SceneCall(name,args,done);
         if (![domain isEqual:@"media"]) return done(Failure(@"Unknown capability"));
         if (!Streaming()) return done(MediaCall(name,args));
         static dispatch_queue_t worker;

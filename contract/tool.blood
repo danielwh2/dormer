@@ -7,28 +7,40 @@ pub struct Tool {
     pub optional: Vec<str>,
 }
 
-priv fn kind(key: str) -> str {
+priv fn kind_for(tool_name: str, key: str) -> str {
+    if tool_name == "clock_step" && key == "frames" { return "integer" }
     match key {
-        "includeImage" | "open" | "clear" | "lockOrigin" | "save" | "preferSpeed" | "offscreen" | "marks" | "show" | "blockAssets" | "popups" | "safari" | "native" => "boolean",
-        "width" | "height" | "count" | "maxSize" | "columns" | "bitrate" | "timeoutMs" => "integer",
-        "x" | "y" | "deltaX" | "deltaY" => "number",
-        "seconds" | "frames" | "paths" => "array",
+        "includeImage" | "open" | "clear" | "lockOrigin" | "save" | "preferSpeed" | "offscreen" | "marks" | "show" | "blockAssets" | "popups" | "safari" | "native" | "interactiveOnly" | "includePixels" => "boolean",
+        "width" | "height" | "count" | "maxSize" | "columns" | "bitrate" | "fps" | "timeoutMs" | "maxNodes" | "minHitPx" => "integer",
+        "x" | "y" | "deltaX" | "deltaY" | "minApca" | "minWcag" | "deltaMs" | "threshold" => "number",
+        "seconds" | "frames" | "paths" | "checks" | "iosurfaceIds" => "array",
+        "rect" => "object",
         "message" | "cookies" => "any",
-        _ => "string",
+        "tabId" | "newTabId" | "sceneId" | "fromSceneId" | "toSceneId" | "url" | "root" | "profile" | "downloadDirectory" | "uploadRoot" | "expression" | "action" | "locator" | "text" | "key" | "modifiers" | "path" | "value" | "output" | "condition" | "codec" | "directory" | "backend" | "clock" | "mode" | "cloneJsMode" | "format" | "role" | "selector" => "string",
+        _ => "unknown",
     }
 }
 
-priv fn property(key: str) -> str {
-    let t = kind(key)
+priv fn property_for(tool_name: str, key: str) -> str {
+    let t = kind_for(tool_name, key)
     match key {
         "message" => "{}",
         "cookies" => r#"{"type":"object","additionalProperties":{"type":"string"}}"#,
+        "rect" => r#"{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"}},"required":["x","y","w","h"],"additionalProperties":false}"#,
         "condition" => r#"{"type":"string","enum":["selector","text","url","network_idle"]}"#,
         "action" => r#"{"type":"string","enum":["click","type","scroll","double_click","right_click","hover","press_key","select_option","upload_file"]}"#,
         "codec" => r#"{"type":"string","enum":["h264","hevc"]}"#,
+        "backend" => r#"{"type":"string","enum":["auto","scene","wk"]}"#,
+        "clock" | "mode" => r#"{"type":"string","enum":["live","manual"]}"#,
+        "cloneJsMode" => r#"{"type":"string","enum":["replay","process"]}"#,
+        "format" => r#"{"type":"string","enum":["png","iosurface"]}"#,
+        "fps" => r#"{"type":"integer","minimum":1,"maximum":120}"#,
+        "iosurfaceIds" => r#"{"type":"array","items":{"type":"integer","minimum":1,"maximum":2147483647},"minItems":1,"maxItems":24,"uniqueItems":true}"#,
         "count" => r#"{"type":"integer","minimum":1,"maximum":24}"#,
         "paths" => r#"{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256}"#,
+        "checks" => r#"{"type":"array","items":{"type":"string","enum":["overlap","clip","contrast","orphan","hit_target","cls","occluded"]},"minItems":1,"maxItems":16}"#,
         "frames" | "seconds" => {
+            if tool_name == "clock_step" && key == "frames" { return r#"{"type":"integer","minimum":0,"maximum":3600}"# }
             let item = if key == "frames" { "integer" } else { "number" }
             "{\"type\":\"array\",\"items\":{\"type\":\"$item\",\"minimum\":0},\"minItems\":1,\"maxItems\":24}"
         },
@@ -36,35 +48,60 @@ priv fn property(key: str) -> str {
     }
 }
 
-pub fn Tool.schema(tool: Tool) -> str { tool.schema_for("custom") }
+pub fn Tool.schema(tool: Tool) -> str { tool.schema_for_version("custom", 2) }
 
-pub fn Tool.schema_for(tool: Tool, domain: str) -> str {
+pub fn Tool.schema_for(tool: Tool, domain: str) -> str { tool.schema_for_version(domain, 2) }
+
+pub fn Tool.schema_for_version(tool: Tool, domain: str, version: u64) -> str {
     let props: Vec<str> = []
     for keys in [tool.required.clone(), tool.optional.clone()] {
-        for key in keys { props.push("\"$key\":${property(key)}") }
+        for key in keys { props.push("\"$key\":${property_for(tool.name, key)}") }
     }
     let fields = std.text.join(props, ",")
     let desc = std.json.encode(tool.description)
     let req = std.json.encode(tool.required)
-    "{\"_meta\":{\"version\":2,\"capability\":\"$domain\"},\"name\":\"${tool.name}\",\"description\":$desc,\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":$req,\"additionalProperties\":false}}"
+    "{\"_meta\":{\"version\":$version,\"capability\":\"$domain\"},\"name\":\"${tool.name}\",\"description\":$desc,\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":$req,\"additionalProperties\":false}}"
 }
 
-priv fn valid(key: str, v: std.json.Cursor) -> bool fails { std.json.Bad } {
-    match kind(key) {
+priv fn valid_for(tool_name: str, key: str, v: std.json.Cursor) -> bool fails { std.json.Bad } {
+    match kind_for(tool_name, key) {
+        "unknown" => false,
         "boolean" => v.kind()? is .Bool,
         "integer" => v.as_u64()? <= 2147483647,
         "number" => { let n = v.as_f64()?; n >= -10000000.0 && n <= 10000000.0 },
         "any" => true,
+        "object" => {
+            if !(v.kind()? is .Object) { return false }
+            if key == "rect" {
+                let fields = v
+                let seen: Vec<str> = []
+                while fields.next_field()? is .Some(f) {
+                    let k = f.key_str()?
+                    if seen.contains(k) || (k != "x" && k != "y" && k != "w" && k != "h") { return false }
+                    let n = f.value.as_f64()?
+                    if n < -10000000.0 || n > 10000000.0 { return false }
+                    seen.push(move k)
+                }
+                return seen.len() == 4
+            }
+            true
+        },
         "array" => {
             let list = v
             let count: u64 = 0
             while list.next_elem()? is .Some(item) {
                 count += 1
                 if key == "paths" {
-                    if count > 256 || !valid("path", item)? { return false }
+                    if count > 256 || !valid_for(tool_name, "path", item)? { return false }
+                } else if key == "checks" {
+                    if count > 16 { return false }
+                    let c = item.as_str()?
+                    if c != "overlap" && c != "clip" && c != "contrast" && c != "orphan" && c != "hit_target" && c != "cls" && c != "occluded" {
+                        return false
+                    }
                 } else {
                     if count > 24 || item.as_f64()? < 0.0 || item.as_f64()? > 2147483647.0 { return false }
-                    if key == "frames" && item.as_u64()? > 2147483647 { return false }
+                    if (key == "frames" || key == "iosurfaceIds") && item.as_u64()? > 2147483647 { return false }
                 }
             }
             count > 0
@@ -76,6 +113,15 @@ priv fn valid(key: str, v: std.json.Cursor) -> bool fails { std.json.Bad } {
     }
 }
 
+pub fn Tool.has_registered_keys(tool: Tool) -> bool {
+    for keys in [tool.required.clone(), tool.optional.clone()] {
+        for key in keys {
+            if kind_for(tool.name, key) == "unknown" { return false }
+        }
+    }
+    true
+}
+
 pub fn Tool.validate(tool: Tool, args: std.json.Cursor) -> str fails { std.json.Bad } {
     let fields = args
     let seen: Vec<str> = []
@@ -84,7 +130,8 @@ pub fn Tool.validate(tool: Tool, args: std.json.Cursor) -> str fails { std.json.
         if seen.contains(key) || (!tool.required.contains(key) && !tool.optional.contains(key)) {
             return "Unexpected or duplicate argument: $key"
         }
-        if !(valid(key, f.value) ?? false) { return "Invalid argument: $key" }
+        if kind_for(tool.name, key) == "unknown" { return "Unregistered argument: $key" }
+        if !(valid_for(tool.name, key, f.value) ?? false) { return "Invalid argument: $key" }
         seen.push(move key)
     }
     for key in tool.required {

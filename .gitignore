@@ -7,3 +7,4 @@ dist/
 .swiftpm/
 node_modules/
 *.pyc
+engine/target/

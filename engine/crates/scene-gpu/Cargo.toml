@@ -1,0 +1,20 @@
+[package]
+name = "scene-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["raster"]
+raster = ["dep:flate2"]
+
+[dependencies]
+flate2 = { version = "1.1", optional = true }
+scene-ir = { path = "../scene-ir" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["catalina"] }
+core-text = "22.0"
+foreign-types = "0.5"
+io-surface = "0.16"

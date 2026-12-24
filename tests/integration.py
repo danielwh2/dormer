@@ -203,6 +203,68 @@ def media(call, tmp, clip):
     print('Media, codecs, CLI and Node-API passed')
 
 
+def scene_backends(call, root, url):
+    err = call('preview_open', url=url, backend='scene', fail=True)
+    assert err and 'not linked' not in err, err
+    assert 'backend=' in call('preview_open', url=url, clock='manual', fail=True)
+    opened = call('preview_open', url=url, backend='auto', width=640, height=400)
+    assert opened['backend'] == 'wk' and opened['clockMode'] == 'live'
+    events = call('preview_events')['events']
+    fallback = next((e for e in events if e['type'] == 'backend.fallback'), None)
+    assert fallback and fallback['v'] == 3 and fallback['data']['reason'] == 'unsupported_feature' and fallback['data']['origin'] == url.rstrip('/'), events
+    call('preview_evaluate', expression='document.body.innerHTML="<button id=tiny style=\\"position:absolute;left:10px;top:10px;width:12px;height:12px\\">Go</button><button id=other style=\\"position:absolute;left:12px;top:12px;width:80px;height:40px\\">Hi</button>"')
+    s1 = call('scene_query', interactiveOnly=True)
+    assert s1['capability'] == 'wk_approx' and s1['rasterized'] is False and len(s1['nodes']) == 2, s1
+    audit = call('scene_audit', checks=['overlap', 'hit_target', 'clip', 'contrast', 'occluded'], minHitPx=24)
+    assert audit['capability'] == 'wk_approx'
+    found = {i['check'] for i in audit['issues']}
+    assert {'hit_target', 'overlap'} <= found, audit
+    assert {'contrast', 'occluded'} <= set(audit['skippedChecks']), audit
+    call('preview_evaluate', expression='document.querySelector("#other").style.left="120px"')
+    s2 = call('scene_query', selector='#other')
+    assert len(s2['nodes']) == 1 and s2['nodes'][0]['box']['x'] == 120, s2
+    diff = call('scene_diff', fromSceneId=s1['sceneId'], toSceneId=s2['sceneId'])
+    assert diff['changed'] and diff['moved'] and diff['removed'], diff
+    shot = call('scene_render', format='png')
+    assert shot['capability'] == 'wk_approx' and shot['screenshot']['width'] >= 640
+    assert 'unsupported_backend' in call('scene_render', format='iosurface', fail=True) or 'backend=' in call('scene_render', format='iosurface', fail=True)
+    assert 'backend=' in call('tab_fork', newTabId='forked', fail=True)
+    assert 'backend=' in call('clock_step', mode='manual', deltaMs=16, fail=True)
+    call('preview_close')
+    (root/'scene.html').write_text("""<!doctype html><button id="go" style="width:18px;height:18px">Go</button>
+        <script>setTimeout(() => { document.getElementById('go').style.width = '120px' }, 50)</script>""")
+    opened = call('preview_open', url='kit://app/scene.html', root=str(root), backend='auto',
+                  clock='manual', width=320, height=180)
+    assert opened['backend'] == 'scene' and opened['clockMs'] == 0, opened
+    call('preview_open', url='about:blank', backend='wk', fail=True)
+    before = call('scene_query', selector='#go')
+    assert before['nodes'][0]['box']['w'] == 18 and not before['rasterized'], before
+    assert any(i['check']=='hit_target' for i in call('scene_audit')['issues'])
+    call('preview_open', url='about:blank', tabId='taken', backend='wk')
+    call('tab_fork', newTabId='taken', fail=True)
+    call('preview_close', tabId='taken')
+    fork = call('tab_fork', newTabId='copy')
+    assert fork['forkedFrom'] == 'default', fork
+    first = call('scene_render', tabId='copy', format='iosurface')
+    step = call('clock_step', tabId='copy', mode='manual', deltaMs=50)
+    assert step['timersFired'] == 1 and step['clockMs'] == 50, step
+    after = call('scene_query', tabId='copy', selector='#go')
+    assert after['nodes'][0]['box']['w'] == 120 and call('preview_status')['clockMs'] == 0, after
+    diff = call('scene_diff', fromSceneId=before['sceneId'], toSceneId=after['sceneId'], includePixels=True)
+    assert diff['resized'] and diff['pixelDiffRatio'] > 0, diff
+    second = call('scene_render', tabId='copy', format='iosurface')
+    ids = [first['iosurfaceId'], second['iosurfaceId']]
+    output = str(root.parent/'scene.mp4')
+    encoded = call('media_transcode', iosurfaceIds=ids, output=output, codec='h264', fps=30)
+    assert encoded['hardware'] and encoded['frames'] == 2, encoded
+    info = call('media_probe', path=output)
+    assert (info['width'],info['height']) == (640,360) and abs(info['duration'] - 2/30) < 0.001, info
+    call('media_transcode', iosurfaceIds=ids, output=output+'.mp4', codec='h264', fail=True)
+    call('preview_close', tabId='copy')
+    call('preview_close')
+    print('WK fallback, Scene fork, clock, diff and hardware encode passed')
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory).resolve()
@@ -227,7 +289,8 @@ def main():
             concurrent(url,Handler.gate)
             ordering()
             media(server.call,tmp,clip)
-            assert server.used == server.tools, server.tools-server.used
+            scene_backends(server.call, root, url)
+            assert len(server.tools) == 30 and server.used == server.tools, server.tools-server.used
             print(f'All {len(server.tools)} MCP tools passed')
 
 

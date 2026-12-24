@@ -1,0 +1,13 @@
+[package]
+name = "scene-js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["quickjs"]
+quickjs = ["dep:rquickjs"]
+
+[dependencies]
+rquickjs = { version = "0.15", optional = true }
+serde_json = "1.0"

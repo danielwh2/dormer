@@ -2,7 +2,7 @@ namespace web
 
 pub fn tools() -> Vec<contract.Tool> {
     [
-        contract.Tool { name: "preview_open", description: "Open an offscreen tab. Use about:blank to prepare before navigation. Set open for a window, root for kit://app/, profile for a persistent UUID store, lockOrigin for same-origin navigation.", required: ["url"], optional: ["tabId", "root", "profile", "offscreen", "popups", "safari", "blockAssets", "downloadDirectory", "uploadRoot", "open", "lockOrigin", "width", "height", "timeoutMs"] },
+        contract.Tool { name: "preview_open", description: "Open an offscreen tab. Use about:blank to prepare before navigation. Set open for a window, root for kit://app/, profile for a persistent UUID store, lockOrigin for same-origin navigation. backend chooses wk, scene or auto (with fallback telemetry).", required: ["url"], optional: ["tabId", "root", "profile", "offscreen", "popups", "safari", "blockAssets", "downloadDirectory", "uploadRoot", "open", "lockOrigin", "width", "height", "timeoutMs", "backend", "clock"] },
         contract.Tool { name: "preview_status", description: "Return the tab's URL, title, loading state and viewport.", required: [], optional: ["tabId"] },
         contract.Tool { name: "preview_close", description: "Dispose a tab and its window.", required: [], optional: ["tabId"] },
         contract.Tool { name: "preview_resize", description: "Resize a tab in CSS pixels.", required: ["width", "height"], optional: ["tabId"] },

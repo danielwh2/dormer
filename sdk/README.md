@@ -141,6 +141,12 @@ Check `bnk_version() == 2` and use `bnk_request(line, len, out, capacity)` for t
 | `preview_close` | `closed` with the released ID |
 | `media_probe` | `type`, `width`, `height` and image `frames` or video `duration`, `fps`, `codec`, `audioTracks` |
 | `media_transcode`, `image_thumbnails` | Transcode returns `output`, `codec`, `hardware`. Thumbnails returns `paths` |
+| `scene_query` | `sceneId`, `tabId`, `frameSeq`, `clockMs`, `clockMode`, `viewport`, `rasterized`, `capability`, flat `nodes` arena |
+| `scene_diff` | `fromSceneId`, `toSceneId`, `capability`, `changed`, `added`, `removed`, `moved`, `resized` (and optional pixel diff on `scene`) |
+| `scene_audit` | `sceneId`, `tabId`, `capability`, `issues`, `skippedChecks` |
+| `tab_fork` | Cloned tab status with `forkedFrom` (requires `backend='scene'`) |
+| `clock_step` | Updated `tabId`, `clockMode`, `clockMs`, `frameSeq` (requires `backend='scene'`) |
+| `scene_render` | `capability`, `tabId`, `text` and `screenshot` or `screenshotPath` (or `iosurfaceId` on `backend='scene'`) |
 
 Viewport dimensions and pointer coordinates use CSS pixels. PNG dimensions use backing pixels. For a screenshot click, convert each axis separately, for example `x = pixelX * viewport.width / screenshot.width`.
 

@@ -15,7 +15,20 @@ static void check(const char *name, const char *args, const char *expect) {
     free(bytes);
 }
 int main(int argc, char **argv) {
-    assert(argc == 3 && bnk_version() == 2);
+    assert(bnk_version() == 2);
+    if (argc == 1) {
+        check("preview_open", "{\"url\":\"about:blank\",\"backend\":\"scene\",\"clock\":\"manual\"}", "\"backend\":\"scene\"");
+        assert(!bnk_view((const uint8_t *)"default",7));
+        check("scene_query", "{}", "\"rasterized\":false");
+        check("tab_fork", "{\"newTabId\":\"branch\"}", "\"forkedFrom\":\"default\"");
+        check("clock_step", "{\"tabId\":\"branch\",\"mode\":\"manual\",\"deltaMs\":50}", "\"clockMs\":50");
+        check("preview_status", "{}", "\"clockMs\":0");
+        check("preview_close", "{\"tabId\":\"branch\"}", "closed");
+        check("preview_close", "{}", "closed");
+        puts("Scene C ABI passed");
+        return 0;
+    }
+    assert(argc == 3);
     const uint8_t request[] = "{\"v\":2,\"id\":\"test\",\"name\":\"preview_status\"}";
     uint8_t reply[512] = {0};
     size_t size = bnk_request(request, sizeof request - 1, reply, sizeof reply - 1);
