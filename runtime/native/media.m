@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <CoreText/CoreText.h>
+#import <IOSurface/IOSurface.h>
 #include <sys/stat.h>
 
 static NSURL *Input(NSString *path) {
@@ -211,13 +212,150 @@ static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize di
     return output;
 }
 
+extern IOSurfaceRef bnk_scene_take_iosurface(uint32_t handle) CF_RETURNS_RETAINED;
+
+Object PrepareSceneFrames(Object args) {
+    NSString *path = args[@"output"];
+    if (!path.isAbsolutePath || [NSFileManager.defaultManager fileExistsAtPath:path])
+        return Failure(@"Expected new absolute output path");
+    NSMutableArray *buffers = [NSMutableArray array];
+    size_t width = 0, height = 0;
+    for (NSNumber *handle in args[@"iosurfaceIds"]) {
+        IOSurfaceRef surface = bnk_scene_take_iosurface(handle.unsignedIntValue);
+        if (!surface) return Problem(@"unknown_surface", @"Expired or consumed Scene surface");
+        CVPixelBufferRef buffer = NULL;
+        CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
+        CFRelease(surface);
+        if (status || !buffer) return Failure(@"Cannot wrap Scene surface");
+        [buffers addObject:CFBridgingRelease(buffer)];
+        if (!width) {
+            width = CVPixelBufferGetWidth(buffer);
+            height = CVPixelBufferGetHeight(buffer);
+        }
+        if (CVPixelBufferGetWidth(buffer) != width || CVPixelBufferGetHeight(buffer) != height ||
+            CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA)
+            return Failure(@"Expected matching BGRA surfaces");
+    }
+    if (!buffers.count) return Failure(@"Missing Scene surfaces");
+    NSMutableDictionary *prepared = [args mutableCopy];
+    prepared[@"pixelBuffers"] = buffers;
+    return prepared;
+}
+
+static NSDictionary *VideoSettings(Object args, CGSize size) {
+    BOOL hevc = [args[@"codec"] isEqual:@"hevc"];
+    NSMutableDictionary *compression = [@{AVVideoAverageBitRateKey:args[@"bitrate"] ?: @6000000} mutableCopy];
+    if ([args[@"preferSpeed"] ?: @YES boolValue]) {
+        compression[(__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality] = @YES;
+    }
+    return @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+          AVVideoWidthKey:@(size.width), AVVideoHeightKey:@(size.height),
+          AVVideoCompressionPropertiesKey:compression,
+          AVVideoEncoderSpecificationKey:@{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES}};
+}
+
+static NSString *FinishVideo(AVAssetWriter *writer) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+    if (dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))) {
+        [writer cancelWriting];
+        return @"Finalization timeout";
+    }
+    if (writer.status != AVAssetWriterStatusCompleted) return writer.error.localizedDescription ?: @"Transcode failed";
+    return nil;
+}
+
+extern bool bnk_scene_record_begin(const uint8_t *, size_t, uint32_t);
+extern IOSurfaceRef bnk_scene_record_next(void) CF_RETURNS_RETAINED;
+extern void bnk_scene_record_end(void);
+extern void bnk_scene_last_error(uint8_t *, size_t, size_t *);
+
+static NSString *RecordingError(void) {
+    uint8_t bytes[1024];
+    size_t length = 0;
+    bnk_scene_last_error(bytes,sizeof bytes,&length);
+    return length ? Text(bytes,MIN(length,sizeof bytes)) ?: @"Scene capture failed" : @"Scene capture failed";
+}
+
+// Streaming encodes run on the serial media queue. Only one frame at a time
+// visits the Scene thread, so waiting for the hardware never holds that thread.
+static Object OnSceneThread(Object (^operation)(void)) {
+    if (!Streaming()) return operation();
+    NSCAssert(!NSThread.isMainThread, @"Expected the media queue");
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    __block Object reply;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SceneSubmit(operation, ^(Object value) {
+            reply = value;
+            dispatch_semaphore_signal(finished);
+        });
+    });
+    // Keep the owner and request alive until the bounded Scene operation has
+    // completed. Abandoning queued work would leave a recording in flight.
+    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+    return reply;
+}
+
+static Object NextSceneBuffer(void) {
+    IOSurfaceRef surface = bnk_scene_record_next();
+    if (!surface) return Failure(RecordingError());
+    CVPixelBufferRef buffer = NULL;
+    CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
+    CFRelease(surface);
+    if (status || !buffer) return Failure(@"Cannot wrap recording surface");
+    return @{@"buffer":CFBridgingRelease(buffer)};
+}
+
+static NSString *EncodeScene(Object args, NSURL *temporary) {
+    NSArray *buffers = args[@"pixelBuffers"];
+    NSUInteger count = buffers ? buffers.count : [args[@"frameCount"] unsignedIntegerValue];
+    Object initial = buffers ? nil : OnSceneThread(^Object {return NextSceneBuffer();});
+    if (initial[@"error"]) return initial[@"error"];
+    id firstBuffer = buffers ? buffers.firstObject : initial[@"buffer"];
+    CVPixelBufferRef first = (__bridge CVPixelBufferRef)firstBuffer;
+    CGSize size = CGSizeMake(CVPixelBufferGetWidth(first),CVPixelBufferGetHeight(first));
+    int fps = [args[@"fps"] ?: @60 intValue];
+    NSError *error = nil;
+    AVAssetWriter *writer = [[AVAssetWriter alloc] initWithURL:temporary fileType:AVFileTypeMPEG4 error:&error];
+    if (!writer) return error.localizedDescription ?: @"Cannot create writer";
+    AVAssetWriterInput *sink = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+                                                               outputSettings:VideoSettings(args,size)];
+    if (![writer canAddInput:sink]) return @"Unsupported Scene encoder settings";
+    [writer addInput:sink];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor =
+        [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sink
+                                                                         sourcePixelBufferAttributes:nil];
+    if (![writer startWriting]) return writer.error.localizedDescription ?: @"Cannot start Scene encoder";
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    double deadline = NSProcessInfo.processInfo.systemUptime + 60;
+    for (NSUInteger i = 0; i < count; i++) @autoreleasepool {
+        while (!sink.readyForMoreMediaData) {
+            if (writer.status != AVAssetWriterStatusWriting || NSProcessInfo.processInfo.systemUptime > deadline) {
+                [writer cancelWriting];
+                return writer.error.localizedDescription ?: @"Scene encoder stalled";
+            }
+            [NSThread sleepForTimeInterval:0.001];
+        }
+        Object next = (i > 0 && !buffers) ? OnSceneThread(^Object {return NextSceneBuffer();}) : nil;
+        if (next[@"error"]) {
+            [writer cancelWriting];
+            return next[@"error"];
+        }
+        id current = i == 0 ? firstBuffer : (buffers ? buffers[i] : next[@"buffer"]);
+        if (![adaptor appendPixelBuffer:(__bridge CVPixelBufferRef)current withPresentationTime:CMTimeMake(i,fps)]) {
+            [writer cancelWriting];
+            return writer.error.localizedDescription ?: @"Scene encoder rejected frame";
+        }
+        deadline = NSProcessInfo.processInfo.systemUptime + 60;
+    }
+    [writer endSessionAtSourceTime:CMTimeMake(count,fps)];
+    [sink markAsFinished];
+    return FinishVideo(writer);
+}
+
 // Keep both tracks moving. A full writer input can require samples from the other
 // track before it becomes ready again. Only one decoded sample is held per append.
 static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio, Object args, NSURL *temporary) {
-    BOOL hevc = [args[@"codec"] isEqual:@"hevc"];
-    if (!hevc && ![args[@"codec"] isEqual:@"h264"]) return @"Expected h264 or hevc";
-    NSNumber *bitrate = args[@"bitrate"] ?: @6000000;
-    if (bitrate.integerValue < 64000 || bitrate.integerValue > 200000000) return @"Invalid bitrate";
     NSError *error = nil;
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
     if (!reader) return error.localizedDescription ?: @"Cannot read asset";
@@ -228,15 +366,8 @@ static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio
         @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)},
         @{AVFormatIDKey:@(kAudioFormatLinearPCM)}
     };
-    NSMutableDictionary *compression = [@{AVVideoAverageBitRateKey:bitrate} mutableCopy];
-    if ([args[@"preferSpeed"] ?: @YES boolValue]) {
-        compression[(__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality] = @YES;
-    }
     NSDictionary *encode[] = {
-        @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
-          AVVideoWidthKey:@(video.naturalSize.width), AVVideoHeightKey:@(video.naturalSize.height),
-          AVVideoCompressionPropertiesKey:compression,
-          AVVideoEncoderSpecificationKey:@{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES}},
+        VideoSettings(args,video.naturalSize),
         @{AVFormatIDKey:@(kAudioFormatMPEG4AAC),AVNumberOfChannelsKey:@2,AVSampleRateKey:@48000,AVEncoderBitRateKey:@128000}
     };
     NSMutableArray<AVAssetReaderTrackOutput *> *sources = [NSMutableArray array];
@@ -286,14 +417,7 @@ static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio
         if (progress) lastProgress = now;
         else CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.0001,true);
     }
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-    if (dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))) {
-        [writer cancelWriting];
-        return @"Finalization timeout";
-    }
-    if (writer.status != AVAssetWriterStatusCompleted) return writer.error.localizedDescription ?: @"Transcode failed";
-    return nil;
+    return FinishVideo(writer);
 }
 
 static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio, Object args) {
@@ -302,14 +426,31 @@ static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio
     NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"];
     NSURL *temp = [NSURL fileURLWithPath:[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name]];
     @try {
-        NSString *error = Encode(asset,track,audio,args,temp);
+        NSString *error;
+        if (args[@"sceneTabId"]) {
+            NSData *key = [args[@"sceneTabId"] dataUsingEncoding:NSUTF8StringEncoding];
+            Object opened = OnSceneThread(^Object {
+                if (!bnk_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue]))
+                    return Failure(RecordingError());
+                return @{};
+            });
+            if (opened[@"error"]) return opened;
+            @try { error = EncodeScene(args,temp); }
+            @finally { OnSceneThread(^Object { bnk_scene_record_end(); return @{}; }); }
+        } else {
+            error = args[@"pixelBuffers"] ? EncodeScene(args,temp) : Encode(asset,track,audio,args,temp);
+        }
         if (error) return Failure(error);
         if (link(temp.fileSystemRepresentation,path.fileSystemRepresentation)) return Failure(@"Cannot publish completed video");
-        return @{@"output":path, @"codec":args[@"codec"], @"hardware":@YES};
+        NSMutableDictionary *result = [@{@"output":path, @"codec":args[@"codec"], @"hardware":@YES} mutableCopy];
+        if (args[@"sceneTabId"]) result[@"frames"] = args[@"frameCount"];
+        if (args[@"pixelBuffers"]) result[@"frames"] = @([args[@"pixelBuffers"] count]);
+        return result;
     } @finally { [NSFileManager.defaultManager removeItemAtURL:temp error:nil]; }
 }
 
 Object MediaCall(NSString *name, Object args) {
+    if (args[@"pixelBuffers"] || args[@"sceneTabId"]) return Transcode(nil,nil,nil,args);
     if ([name isEqual:@"image_thumbnails"]) return Batch(args);
     NSURL *url = Input(args[@"path"]);
     if (!url) return Failure(@"Expected an absolute regular file path");

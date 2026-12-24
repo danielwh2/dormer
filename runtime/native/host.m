@@ -91,8 +91,21 @@ uint64_t bnk_host_view(const void *tab, size_t length) {
 }
 
 NSData *Encoded(Object result) {
+    if ([result[@"bnkEncodedReply"] isKindOfClass:NSData.class]) return result[@"bnkEncodedReply"];
     if (!result || ![NSJSONSerialization isValidJSONObject:result]) result = Failure(@"Non-JSON result");
     return [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingWithoutEscapingSlashes error:nil];
+}
+
+static void RunMedia(NSString *name, Object args, Reply done) {
+    if (!Streaming()) return done(MediaCall(name,args));
+    static dispatch_queue_t worker;
+    if (!worker) worker = dispatch_queue_create("bnk.media", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(worker, ^{ @autoreleasepool {
+        Object result;
+        @try { result = MediaCall(name,args); }
+        @catch (NSException *e) { result = Failure(e.reason); }
+        dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
+    }});
 }
 
 void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Reply done) {
@@ -100,15 +113,13 @@ void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Rep
         if ([domain isEqual:@"web"]) return WebCall(name,args,script,done);
         if ([domain isEqual:@"scene"]) return SceneCall(name,args,done);
         if (![domain isEqual:@"media"]) return done(Failure(@"Unknown capability"));
-        if (!Streaming()) return done(MediaCall(name,args));
-        static dispatch_queue_t worker;
-        if (!worker) worker = dispatch_queue_create("bnk.media", DISPATCH_QUEUE_SERIAL);
-        dispatch_async(worker, ^{ @autoreleasepool {
-            Object result;
-            @try { result = MediaCall(name,args); }
-            @catch (NSException *e) { result = Failure(e.reason); }
-            dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
-        }});
+        if (args[@"iosurfaceIds"]) {
+            return SceneSubmit(^Object { return PrepareSceneFrames(args); }, ^(Object prepared) {
+                if (prepared[@"error"]) return done(prepared);
+                RunMedia(name,prepared,done);
+            });
+        }
+        RunMedia(name,args,done);
     } @catch (NSException *e) { done(Failure(e.reason)); }
 }
 

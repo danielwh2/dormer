@@ -15,16 +15,23 @@ static void check(const char *name, const char *args, const char *expect) {
     free(bytes);
 }
 int main(int argc, char **argv) {
+    assert(blood_thread_enter() == 0);
     assert(bnk_version() == 2);
     if (argc == 1) {
-        check("preview_open", "{\"url\":\"about:blank\",\"backend\":\"scene\",\"clock\":\"manual\"}", "\"backend\":\"scene\"");
-        assert(!bnk_view((const uint8_t *)"default",7));
-        check("scene_query", "{}", "\"rasterized\":false");
-        check("tab_fork", "{\"newTabId\":\"branch\"}", "\"forkedFrom\":\"default\"");
-        check("clock_step", "{\"tabId\":\"branch\",\"mode\":\"manual\",\"deltaMs\":50}", "\"clockMs\":50");
-        check("preview_status", "{}", "\"clockMs\":0");
-        check("preview_close", "{\"tabId\":\"branch\"}", "closed");
-        check("preview_close", "{}", "closed");
+        for (int i = 0; i < 64; i++) {
+            check("preview_open", "{\"url\":\"about:blank\",\"backend\":\"scene\",\"clock\":\"manual\"}", "\"backend\":\"scene\"");
+            assert(!bnk_view((const uint8_t *)"default",7));
+            check("preview_evaluate", "{\"expression\":\"setTimeout(() => globalThis.fired = 1, 50)\"}", "\"value\":");
+            check("scene_query", "{}", "\"rasterized\":false");
+            check("tab_fork", "{\"newTabId\":\"branch\"}", "\"forkedFrom\":\"default\"");
+            check("clock_step", "{\"tabId\":\"branch\",\"mode\":\"manual\",\"deltaMs\":50}", "\"clockMs\":50");
+            check("preview_evaluate", "{\"tabId\":\"branch\",\"expression\":\"globalThis.fired\"}", "\"value\":1");
+            check("preview_evaluate", "{\"expression\":\"globalThis.fired\"}", "\"value\":null");
+            check("preview_status", "{}", "\"clockMs\":0");
+            check("preview_close", "{\"tabId\":\"branch\"}", "closed");
+            check("preview_close", "{}", "closed");
+        }
+        blood_thread_leave();
         puts("Scene C ABI passed");
         return 0;
     }
@@ -47,5 +54,6 @@ int main(int argc, char **argv) {
     assert(n && n < sizeof out);
     out[n] = 0;
     assert(strstr((char *)out,"error"));
+    blood_thread_leave();
     puts("C ABI passed");
 }

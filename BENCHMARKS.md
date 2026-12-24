@@ -1,68 +1,68 @@
-# M4 Pro receipts
+# Phase 1 measurements
 
-The [machine-readable run](bench/receipts.json) records the per-process counters, raw timings, executable SHA-256 values, versions and generated fixture identity. Run `make bench` in a logged-in Apple Silicon desktop session. The runner uses Python 3.9+, `/usr/bin/footprint`, `ffmpeg`, `ffprobe`, a local Chromium headless shell and Electron. Set `CHROME` and `ELECTRON` to executable paths or use the Playwright and Electron caches under `~/Library/Caches`. The Electron cache fallback extracts a local arm64 zip into `build/bench`. The command regenerates the receipt file.
+The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.2 and Python 3.9.6. All sizes use decimal MB. The release CLI measured 5,151,296 bytes, the dylib 4,928,041 bytes and the SDK ZIP 9,924,715 bytes. The [earlier WebKit-only receipts](bench/receipts-v2.json) describe a different build.
 
-The reference run used macOS 27.2.1 (26B131), SDK 27.2, Python 3.9.6, Blood 0.0.19, Chrome for Testing 159.0.8154.6, Electron 44.4.0 and FFmpeg 9.0.2. Values below are medians. MB denotes decimal megabytes.
+## Reproduce
 
-## Browser load and PNG capture
+Run `make phase1` in a logged-in Apple Silicon desktop session. It runs `make verify`, then the [benchmark suite](bench/run.py). Use `make bench` for measurements alone. The runner needs FFmpeg, FFprobe, Chromium headless shell and Electron. Set `CHROME` and `ELECTRON` or use the local Playwright and Electron caches. Set `BNK_RENDER_DIR` to an existing directory for temporary video files. The runner replaces the current JSON receipts after the checks pass.
 
-| Engine | Physical footprint, MB | Launch to first PNG, ms | Warm PNG, ms | Executable, bytes | Distribution, bytes |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Native kit | 62.786 | 240.076 | 7.287 | 452,000 | 452,000 |
-| Chromium headless shell | 87.611 | 182.048 | 82.862 | 179,825,568 | 216,095,742 |
-| Electron | 389.274 | 376.890 | 96.642 | 33,968 | 301,030,568 |
+## Layout and design checks
 
-Chromium returned the first PNG 58.028 ms sooner. Warm PNG capture was 11.37× faster with the kit. The kit's three cold samples were 401.918, 223.571 and 240.076 ms. The median includes the slow first launch.
+[The comparison](bench/layout.py) checks 110 boxes across 15 fixtures. The largest absolute error in x, y, width or height was 0.7969 CSS px against either WebKit or Chromium. The limit is 1 CSS px. Cases cover box sizing, flex, grid, text wrapping, overflow, sticky and fixed elements after scrolling, paint order, the local dashboard and geometry extracted from Hexi’s loading skeleton and composer. The Hexi fixtures use resolved CSS without launching the app.
 
-The standalone session registers `WebKitDebugAcceleratedDrawingEnabled=false` for the lifetime of the process. WebKit can ignore this undocumented preference. `BNK_SYSTEM_DRAWING=1 make bench` measures the system drawing path used by default in embedded hosts. This run used the standalone default. Startup includes WebKit process launch, networking and first rendering. During profiling the GPU process initialized audio services even for the silent dashboard.
+The seeded audit requires the specific nodes for an overlapping pair, clipped text, an occluded button, and low APCA contrast. The test sets the WCAG threshold to 1 so WCAG alone cannot trigger that contrast finding. It also checks clipping by an ancestor. This sample cannot establish general browser parity.
 
-The [runner](bench/run.py) rotates launch order over three trials, loads the same static page from loopback in fresh processes and profiles, and requests 800×450 logical viewports. Each returned PNG measured 1600×900. Cold time runs from driver construction to receiving the first base64 PNG. OS caches remain warm. Drivers use the kit's line protocol, Chromium's CDP pipe and an [Electron main process](bench/electron.cjs). Warm time pools eight more captures per process, including transport and JSON decoding. Engine rendering, PNG compression and driver overhead differ. The runner checks dimensions, minimum payload size and equality of decoded RGBA hashes for the first and last PNG in each trial. Pixels can differ across engines. Native PNGs were 394,629 bytes versus 301,124 for Chromium and 463,667 for Electron.
+## Dashboard
 
-After the warm captures and 250 ms of settling, `/usr/bin/footprint --noCategories -f bytes -p PID` supplies `phys_footprint` in bytes. Each trial sums the live host and descendants plus newly observed WebKit XPC processes for the native run. Each native sample included WebContent, GPU and Networking. Launching unrelated WebKit clients during sampling may affect attribution. Sequential process readings approximate group memory at one instant. System caches and shared services outside those groups are excluded. Sizes are logical file bytes. Bundle totals exclude symlinks and OS frameworks. The native CLI runs alone. Its separate embedding library measured 433,289 bytes.
+| Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, ms | After capture, MB |
+| --- | ---: | ---: | ---: | ---: |
+| Scene | 23.24 | 10.18 | 1.05 | 27.66 |
+| WebKit | 249.38 | 28.19 | 8.02 | 61.40 |
+| Chromium | 202.11 | 99.28 | 83.44 | 75.46 |
+| Electron | 406.29 | 128.30 | 105.35 | 391.81 |
 
-### Prepared navigation
+Four trials rotate launch order. Each uses a fresh process and the same 60-card HTML at 800×450 CSS px. Scene reads a pinned local file via `kit://app/`. The others use loopback HTTP. Timings include driver communication, JSON decoding and a 1600×900 PNG. System caches stay warm. Prepared runs capture a blank page first and time navigation through receipt of the next PNG. Each driver checks the decoded pixel hash against its own initial capture. Pixels differ across engines.
 
-A second set of fresh processes and profiles measures a harness that can start before receiving the URL. Each engine opens `about:blank` and captures one blank PNG. Electron paints the hidden blank surface white and waits two animation frames during setup. Only then does the driver send the dashboard URL, wait for navigation and request a PNG. Each decoded dashboard must match that engine's cold result. The total includes both phases. Each column reports its own median over three runs.
+Repeat times pool eight additional captures per trial. Scene may reuse the last encoded PNG for the same frame and marks. A [separate C ABI test](bench/scene-receipts.json) forces eight new frame IDs by stepping manual time on the static dashboard. Median fresh raster and PNG delivery took 5.85 ms, excluding the tick. The first render after a query took 6.94 ms in that already loaded process. Fork, CSS edit, query and diff took 5.43 ms median over eight trials. The source stayed unchanged.
 
-| Engine | Setup through blank PNG, ms | Dashboard URL to PNG, ms | Total, ms |
-| --- | ---: | ---: | ---: |
-| Native kit | 190.551 | 27.054 | 217.605 |
-| Chromium headless shell | 132.936 | 93.939 | 226.875 |
-| Electron | 261.754 | 117.975 | 380.100 |
+### Process launch and memory
 
-## Parallel tabs and agent workflow
+The three Scene launch-to-query samples were 16.578, 15.363, 16.698 ms, median 16.58 ms. These include process creation, open and a 60-node query. One tab used 5.57 MB before drawing and five tabs used 6.98 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
 
-| Engine | Five tabs, MB | Launch through click and PNG, ms |
-| --- | ---: | ---: |
-| Native kit | 103.864 | 255.196 |
-| Chromium headless shell | 160.558 | 186.563 |
+Physical footprint comes from `/usr/bin/footprint`. The post-capture sample waits 250 ms and includes child processes plus newly observed WebKit helpers. Other WebKit clients can affect attribution. The standalone kit registers `WebKitDebugAcceleratedDrawingEnabled=false`, an undocumented preference that WebKit may ignore. Use `BNK_SYSTEM_DRAWING=1` to test system defaults.
 
-The five-tab run creates five independent dashboard views in one process. The kit uses five ephemeral stores. Chromium uses five targets in one fresh profile. The loopback server waits until all five GET requests have arrived before releasing any page. After checking all five titles and waiting 250 ms, the driver sums physical footprints using the same process selection as the single-tab run. This load-only sample includes eight processes per engine in each trial. The one-tab sample above includes screenshot work.
-
-The workflow starts a fresh process, opens a dashboard with a Run button, inspects the DOM, finds the button, issues a native pointer click, verifies that a trusted click changed the label to Done and receives a base64 PNG. The kit uses a display-backed transparent tab, `preview_snapshot` and a returned locator. Chromium uses CDP, a page script returning DOM, visible text and button rectangles, and `Input.dispatchMouseEvent`. The kit also returns accessibility and diagnostic data. The timings include driver overhead. Model inference and remote services are outside the measurement. The driver validates PNG dimensions and records decoded pixel hashes after timing. Each engine produced the same workflow pixels across its three trials. The `agents` records contain per-trial samples.
+The five-page loopback barrier measured 101.46 MB in WebKit and 160.46 MB in Chromium. The separate launch, inspect, trusted click and capture workflow took 263.62 ms and 196.05 ms respectively. Scene input is synthetic and excluded from the trusted click comparison.
 
 ## Media
 
-| Workload | Kit, ms | FFmpeg, ms | Kit frames/s | FFmpeg frames/s | FFmpeg time / kit time |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| One frame | 80.468 | 54.266 | 12.427 | 18.428 | 0.67× |
-| 12-frame sheet | 160.278 | 846.760 | 74.870 | 14.172 | 5.28× |
-| H.264 | 905.980 | 976.267 | 397.360 | 368.752 | 1.08× |
-| HEVC | 691.362 | 1120.567 | 520.711 | 321.266 | 1.62× |
+The [Scene check](bench/scene.py) changes the dashboard on every tick and hands each IOSurface to a CVPixelBuffer without a host pixel copy. VideoToolbox may convert colors internally. FFprobe verifies eight decoded frames per silent clip at 1600×900 and 30 fps. FFmpeg compares each decoded frame to its matching PNG in YUV 4:2:0. Every frame must reach 0.95 SSIM.
 
-Only the sheet exceeded the 3× media speed target. FFmpeg extracted a single frame faster. Median physical footprint sampled 200 ms into separate H.264 runs was 10.372 MB for the kit and 55.788 MB for FFmpeg. HEVC measured 11.191 MB and 58.000 MB. These host-process samples exclude external codec services. The FFmpeg executable was 426,512 bytes, excluding linked libraries.
-
-Each media time includes spawning a fresh CLI and completing a file write. Three trials alternate execution order. The fixture is a 12-second silent `testsrc2` H.264 clip at 1280×720, 30 fps. Single-frame jobs seek to 6.5 s and write a full-size PNG. Sheets use frames 15, 45, …, 345 with 320×180 tiles and a 22-pixel label strip, producing 1280×606 PNGs. The kit labels timestamps. FFmpeg leaves the strip blank and uses a sequential select/scale/tile filter. The timings describe these particular algorithms and seek distances. Transcodes use a 6 Mb/s target, 360 output frames and hardware-only H.264 or HEVC encoding. The runner checks codec and frame count. Bitstreams, quality settings and output sizes can differ.
-
-The primary timer (`ms`) waits for stdout EOF through a pipe and process exit. A timed wait with stdout redirected to `/dev/null` polls process exit in Python 3.9 and can add up to 50 ms. The runner repeats each job with this original timer (`polling_ms`) for comparison. Throughput uses the primary timer. Decoding, quality checks and footprint sampling run outside both timers.
-
-### Transcode fidelity
-
-The default `preferSpeed:true` requests VideoToolbox's speed preference. Pass `preferSpeed:false` to return to the system quality setting. The runner decodes every timed transcode and checks 360 frames at 30 fps over 12 seconds. It records structural similarity (SSIM, higher is better) against the source using FFmpeg. The source and FFmpeg outputs have unspecified color matrices. AVFoundation tags the HD output BT.709. The runner reports the decoder's interpretation of those tags and a comparison with BT.709 assigned to both streams. Both use a 1/30 time base.
-
-| Encoder | Matched matrix SSIM | As-tagged SSIM |
+| Hardware codec | Mean SSIM | Lowest frame SSIM |
 | --- | ---: | ---: |
-| Kit H.264 | 0.998518 | 0.974448 |
-| FFmpeg H.264 | 0.998706 | 0.998706 |
-| Kit HEVC | 0.998038 | 0.974185 |
-| FFmpeg HEVC | 0.998886 | 0.998886 |
+| h264 | 0.992505 | 0.989872 |
+| hevc | 0.990609 | 0.988488 |
+
+The file workflow uses a separate 12-second, 1280×720 H.264 fixture. Three trials alternate order. Timing includes process launch and file output. The primary timer waits for stdout EOF. The JSON retains separate polling samples for historical comparisons.
+
+| File operation | Kit, ms | FFmpeg, ms |
+| --- | ---: | ---: |
+| One frame | 93.39 | 60.68 |
+| 12-frame sheet | 167.09 | 548.21 |
+| H.264 | 919.58 | 980.35 |
+| HEVC | 666.14 | 707.89 |
+
+The frame seek is at 6.5 s. The kit labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Hardware transcodes target 6 Mb/s and must produce 360 frames at 30 fps. Both encoders prioritize speed over quality: the kit by default, FFmpeg through `-prio_speed 1`. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
+
+## Metal build
+
+The optional `GPU=1` package is a separate 17,410,230 byte ZIP with its own [receipt](bench/metal-receipts.json), measured on the packaged library. All 110 boxes stayed within 0.7969 CSS px of WebKit and Chromium. The first render took 40.82 ms, including GPU setup, and fresh frames took 6.18 ms median. On this dashboard the default Core Graphics renderer is faster at both.
+
+Vello reserves large buffers. One 1600×900 surface raised the process footprint to 402 MB. It reached 541 MB with 24 unclaimed surfaces, stayed there through 64 and fell to 23 MB after the tab closed.
+
+## Lightpanda
+
+[This check](bench/semantic.py) times process launch to all 60 dashboard labels, over ten alternating trials. Scene took 16.23 ms median and Lightpanda 1.0.10 took 21.19 ms. The paths differ: Scene reads a local file through `kit://app/`, and Lightpanda fetches the page over loopback HTTP. Lightpanda is a headless browser for remote pages, which Scene cannot load. This fixture says nothing about general browsing speed.
+
+## Other checks
+
+The [evidence file](bench/phase1-evidence.json) records 117 Rust tests with Metal selected, 18 of 18 selected Web Platform Tests on each renderer, React 19.3 with Hexi's ComposerSurface at two widths, and zero leaks reported in the tested lifecycles. The 90 Linux ARM64 tests passed on an earlier revision, before the final audit fixes, and have not been repeated. The full Hexi app reaches only its offline retry screen. Authenticated Hexi, untrusted web content and x86 were not validated.

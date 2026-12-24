@@ -6,8 +6,7 @@ pub fn call(name: [u8], args: [u8], mut out: [u8]) -> u64 {
     provide { kit.Native } {
         let cmd = std.text.from_utf8_slice(name) ?? ""
         let input = std.text.from_utf8_slice(args) ?? ""
-        let response = if cmd == "list" { kit.catalog() } else { kit.call(cmd, input) }
-        let size = kit.Native.save(response)
+        let size = if cmd == "list" { kit.Native.save(kit.catalog()) } else { kit.dispatch(cmd, input) }
         if size <= out.len() { return kit.Native.read(mut out) }
         size
     }
@@ -22,6 +21,12 @@ pub fn read(mut out: [u8]) -> u64 {
 @export("bnk_view")
 pub fn view_address(tab: [u8]) -> u64 {
     provide { kit.Native } { kit.Native.view(tab) }
+}
+
+/// Borrowed Scene NSView, valid on the main thread until preview_close.
+@export("bnk_scene_view")
+pub fn scene_view_address(tab: [u8]) -> u64 {
+    provide { kit.Native } { kit.Native.scene_view(tab) }
 }
 
 @export("bnk_version")

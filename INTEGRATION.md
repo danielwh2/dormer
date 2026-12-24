@@ -48,12 +48,18 @@ node examples/embed.mts media_probe '{"path":"/absolute/clip.mp4"}'
 
 Use `bnk_version()` to check ABI 2 and `bnk_request` for a synchronous v2 envelope. Include the generated `bnk.h`, link `-Lbuild -lbnk` and set an rpath to your shipped library directory. Keep `libbnk.dylib` and the header from the same build. Sign embedded libraries with your app as required by your distribution channel.
 
-1. On the macOS main thread call `bnk_call(name, name_len, args, args_len, out, capacity)` with UTF-8 bytes for a tool name and JSON object. `list` returns the catalog. Buffers are byte slices with no terminating NUL. Follow the generated header's aliasing rules.
+1. For direct C or Rust embedding, call `blood_thread_enter()` on the main thread and check for zero. Call `blood_thread_leave()` after the last response on that thread to release Blood’s allocation cache. On the macOS main thread call `bnk_call(name, name_len, args, args_len, out, capacity)` with UTF-8 bytes for a tool name and JSON object. `list` returns the catalog. Buffers are byte slices with no terminating NUL. Follow the generated header's aliasing rules.
 2. A positive return is the required output size. If it exceeds capacity, allocate that many bytes and call `bnk_read(out, size)` on the same thread before another call. Passing `NULL, 0` as output makes this a two-step read. Reissuing a command repeats its effects. Zero from `bnk_call` indicates an ABI failure. Inspect `blood_last_trap_msg()` immediately. A successful ABI call may return an application-level JSON `error`.
-3. Open a tab with `open:false` and call `bnk_view(tab_id, length)`. A nonzero address is a borrowed WKWebView suitable for an NSView container. For GPUI use the [NativeView helper](sdk/examples/gpui.rs) on the window thread. Keep the host event loop running. Avoid reentrant calls while the library pumps AppKit events. Remove the child and release host references before `preview_close`.
+3. For Scene, `bnk_scene_view(tab_id, length)` returns a borrowed NSView and `bnk_view` returns zero. Detach before closing the tab. For manual animations step the clock from the host. For an embedded WebKit view, open a tab with `open:false` and call `bnk_view(tab_id, length)`. A nonzero address is a borrowed WKWebView suitable for an NSView container. For GPUI use the [NativeView helper](sdk/examples/gpui.rs) on the window thread. Keep the host event loop running. Avoid reentrant calls while the library pumps AppKit events. Remove the child and release host references before `preview_close`.
 4. For Effect, use [acquireUseRelease](sdk/examples/effect.mts) around a `Session`. For long jobs or continuously interactive windows, use the stdio process so the Node event loop stays available.
 
 A Blood workspace member can use `Dep { name: "kit", allow_ffi: true }` and call `kit.call(name, json)` inside `provide { kit.Native }`. The returned string has the same shape as the C result. Keep the workspace members together when vendoring the source.
+
+## Local Scene workflow
+
+Open with `backend:"scene"`, `clock:"manual"` and a trusted `kit://app/` root. Treat `sceneId` as an opaque, expiring snapshot key. Fork before making a speculative change. Step the branch, read `scene_query` and pass both IDs to `scene_diff`. A `styleRef` identifies a matching CSS declaration where available. It cannot trace every indirect dependency or JavaScript cause. Keep the source document alive through the diff.
+
+For continuous capture, pass the manual tab’s ID as `sceneTabId` with a `frameCount` and `fps` to `media_transcode`. The encoder advances a private replay. It does not inject time into the caller’s tab. For an app that uses non-replayable system randomness, submit explicit `iosurfaceIds` for short sequences.
 
 ## Example host mapping
 

@@ -7,8 +7,12 @@ license.workspace = true
 [features]
 default = ["raster"]
 raster = ["dep:flate2"]
+vello = ["dep:vello", "dep:wgpu", "dep:pollster", "dep:objc2-metal", "dep:objc2-io-surface"]
 
 [dependencies]
+vello = { version = "0.12.1", default-features = false, features = ["wgpu"], optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan"], optional = true }
+pollster = { version = "0.4", optional = true }
 flate2 = { version = "1.1", optional = true }
 scene-ir = { path = "../scene-ir" }
 
@@ -18,3 +22,14 @@ core-graphics = { version = "0.25", features = ["catalina"] }
 core-text = "22.0"
 foreign-types = "0.5"
 io-surface = "0.16"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLAllocation", "MTLPixelFormat", "objc2-io-surface"], optional = true }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["IOSurfaceRef"], optional = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+scene-ir = { path = "../scene-ir", features = ["portable-text"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+skrifa = { version = "0.44", default-features = false, features = ["std"] }

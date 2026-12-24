@@ -15,6 +15,8 @@ static inline NSString *Text(const void *bytes, size_t size) {
     return [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
 }
 void WebCall(NSString *name, Object args, NSString *script, Reply done);
+void SceneSubmit(Object (^operation)(void), Reply done);
+void SceneShutdown(void);
 void SceneCall(NSString *name, Object args, Reply done);
 void Invoke(NSString *domain, NSString *name, Object args, NSString *script, Reply done);
 BOOL Streaming(void);
@@ -23,6 +25,7 @@ void Pump(void);
 uint64_t Store(NSData *data);
 NSData *Encoded(Object result);
 NSView *BNKView(NSString *tab);
+Object PrepareSceneFrames(Object args);
 Object MediaCall(NSString *name, Object args);
 NSData *BNKSnapshotPNG(CGImageRef image);
 Object Snapshot(CGImageRef image, NSString *path, NSString *caption);

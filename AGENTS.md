@@ -3,7 +3,7 @@
 ## Find the right API
 
 - For a consumer, start with the [SDK quickstart and result fields](sdk/README.md). Use Swift for an AppKit child view, a `bnk session` process for terminal apps and `bnk mcp` for an agent. The [embedding guide](INTEGRATION.md) covers the C buffer contract and host responsibilities.
-- For the exact accepted arguments, run `make` then `build/bnk list`. The packaged `tools.json` and MCP `tools/list` use that same catalog. Cross-field rules live in `web/page.blood` and `media/tools.blood`.
+- For the exact accepted arguments, run `make` then `build/bnk list`. The packaged `tools.json` and MCP `tools/list` use that same catalog. Cross-field rules live in `web/page.blood`, `scene/tools.blood` and `media/tools.blood`.
 - For a quick offline check, pipe these lines to one process. Expect a status object, `{"value":42}` and a close acknowledgement.
 
 ```sh
@@ -18,7 +18,7 @@ JSONL
 
 | Concern | Start here |
 | --- | --- |
-| Names, required fields and descriptions | `web/tools.blood`, `media/tools.blood` |
+| Names, required fields and descriptions | `web/tools.blood`, `scene/tools.blood`, `media/tools.blood` |
 | Property schemas, types, duplicate and unknown keys | `contract/tool.blood` |
 | CLI, JSON lines, MCP, exported C symbols | `cli/main.blood`, `runtime/mcp.blood`, `cabi/abi.blood` |
 | Catalog and dispatch | `registry/registry.blood` → `runtime/kit.blood` → `runtime/native/host.m` |
@@ -26,6 +26,9 @@ JSONL
 | Window policy, input and perception | `runtime/native/windows.m`, `input.m`, `perception.m` |
 | Navigation policy, cookies, uploads and downloads | `runtime/native/network.m`, `files.m` |
 | Navigation, native views and DOM automation | `runtime/native/web.m`, `web/page.blood` |
+| Scene thread, bounded C buffers and replay | `runtime/native/scene_bridge.m`, `engine/crates/scene-ffi`, `scene-runtime` |
+| Committed frames, CSS and QuickJS | `engine/crates/scene-ir`, `scene-layout`, `scene-js` |
+| Lazy painting, Metal and IOSurface ownership | `engine/crates/scene-gpu`, `runtime/native/media.m` |
 | Rooted assets and range requests | `runtime/native/scheme.m` |
 | Screenshot encoding and media | `runtime/native/snapshot.m`, `runtime/native/media.m` |
 | Consumer bindings and distribution | `sdk/Sources`, `sdk/python`, `sdk/node`, `examples`, `sdk/package.py` |
@@ -34,7 +37,7 @@ JSONL
 
 ## Change a tool
 
-1. Add its declaration to the owning `tools.blood`. Use the `preview_` prefix for web tools. Check every new argument against the shared property schema and validation. Unknown field names in the type mapping default to strings.
+1. Add its declaration to the owning `tools.blood`. Use the `preview_` prefix for web tools. Check every new argument against the shared property schema and validation. Register every new argument name in `kind_for` in `contract/tool.blood`. Unregistered names are rejected.
 2. Implement the operation in the native dispatcher or page script. Keep JSON fields consistent across transports. Return the existing failure and PNG shapes. Put any tab-independent web operation before the missing-tab check. Complete a native reply exactly once on the main thread. Keep host policy in the caller.
 3. Update the [SDK result table](sdk/README.md#tool-results). Add a focused Blood test for validation changes and exercise the operation through `tests/integration.py`. Its MCP coverage check requires a successful call to every listed tool. Keep `tests/sdk.py` aligned with consumer changes.
 4. Run `make verify`. The package step derives the C header, catalog and TypeScript inputs from the release build. Edit sources rather than generated files. Keep `.blood/`, `build/`, `dist/`, personal paths and local fixtures out of Git.
@@ -52,6 +55,6 @@ Give the domain a Blood package with `tools()` and `validate()`. List it in `wor
 
 ## Reproduce results
 
-Use an Apple Silicon Mac with a logged-in GUI session. See [build prerequisites](README.md#build-and-verify). `make check` runs Blood check and lint. `make test` builds adapters, runs uncached release tests and exercises the real runtime. `make package` extracts the ZIP to a new directory and runs client checks before publishing. `make verify` runs both paths.
+Use an Apple Silicon Mac with a logged-in GUI session. See [build prerequisites](README.md#build-from-source). `make check` runs Blood check and lint. `make test` builds adapters, runs the Rust workspace tests and uncached Blood release tests, then exercises the real runtime. `make package` extracts the ZIP to a new directory and runs client checks. `make verify` runs both paths.
 
-Run `make bench` for performance work. It overwrites `bench/receipts.json`. Update [BENCHMARKS.md](BENCHMARKS.md) from the same run. Keep fresh launch, blank-tab setup, prepared navigation and repeat capture separate. Report pixel checks, memory and codec quality alongside latency changes.
+Run `make phase1` to verify, package and benchmark the same build. `make bench` alone replaces `bench/receipts.json` and `bench/scene-receipts.json`. Update [BENCHMARKS.md](BENCHMARKS.md) from the same run. Keep fresh launch, blank-tab setup, prepared navigation and repeat capture separate. Report pixel checks, memory and codec quality alongside latency changes.

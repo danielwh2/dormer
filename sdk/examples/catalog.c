@@ -3,6 +3,8 @@
 #include <stdlib.h>
 
 int main(void) {
+    if (blood_thread_enter() != 0) return 1;
+    if (atexit(blood_thread_leave) != 0) return 1;
     if (bnk_version() != 2) return 1;
     const uint8_t name[] = "list";
     const uint8_t args[] = "{}";

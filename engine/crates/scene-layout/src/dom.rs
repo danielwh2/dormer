@@ -1,9 +1,12 @@
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
-use html5ever::{parse_document, parse_fragment, Attribute, LocalName, Namespace, ParseOpts, QualName};
+use html5ever::{
+    parse_document, parse_fragment, Attribute, LocalName, Namespace, ParseOpts, QualName,
+};
 use std::borrow::Cow;
 use std::cell::{Ref, RefCell};
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 pub type NodeId = usize;
 const MAX_DOM_NODES: usize = 8192;
@@ -31,10 +34,20 @@ pub struct DomNode {
 
 #[derive(Debug, Clone)]
 pub struct DomArena {
+    pub images: BTreeMap<String, Arc<scene_ir::ImageData>>,
+    pub fonts: BTreeMap<String, Arc<scene_ir::FontData>>,
     pub nodes: Vec<DomNode>,
     pub doc_id: NodeId,
     pub quirks_mode: bool,
     vacant: Vec<NodeId>,
+    keys: OnceLock<DocumentKeys>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DocumentKeys {
+    nodes: Vec<String>,
+    ids: BTreeMap<String, NodeId>,
+    labels: BTreeMap<String, Vec<NodeId>>,
 }
 
 impl Default for DomArena {
@@ -46,10 +59,18 @@ impl Default for DomArena {
 impl DomArena {
     pub fn new() -> Self {
         Self {
-            nodes: vec![DomNode { id: 0, parent: None, children: Vec::new(), kind: NodeKind::Document }],
+            nodes: vec![DomNode {
+                id: 0,
+                parent: None,
+                children: Vec::new(),
+                kind: NodeKind::Document,
+            }],
             doc_id: 0,
             quirks_mode: false,
+            images: BTreeMap::new(),
+            fonts: BTreeMap::new(),
             vacant: Vec::new(),
+            keys: OnceLock::new(),
         }
     }
 
@@ -58,11 +79,17 @@ impl DomArena {
     }
 
     pub fn try_parse_html(html: &str) -> Result<Self, &'static str> {
-        let sink = ArenaSink { arena: RefCell::new(Self::new()), names: RefCell::new(BTreeMap::new()) };
+        let sink = ArenaSink {
+            arena: RefCell::new(Self::new()),
+            names: RefCell::new(BTreeMap::new()),
+        };
         Self::parse_bounded(parse_document(sink, ParseOpts::default()), html)
     }
 
-    fn parse_bounded(mut parser: html5ever::Parser<ArenaSink>, mut html: &str) -> Result<Self, &'static str> {
+    fn parse_bounded(
+        mut parser: html5ever::Parser<ArenaSink>,
+        mut html: &str,
+    ) -> Result<Self, &'static str> {
         if html.len() > 8 * 1024 * 1024 {
             return Err("HTML source exceeds scene budget");
         }
@@ -96,14 +123,31 @@ impl DomArena {
                 return Err("DOM depth or node limit exceeded");
             }
             stack.extend(self.nodes[id].children.iter().map(|&c| (c, depth + 1)));
+            if let NodeKind::Element {
+                template_contents: Some(template),
+                ..
+            } = self.nodes[id].kind
+            {
+                stack.push((template, depth + 1));
+            }
         }
         Ok(count)
     }
 
     fn parse_fragment_html(html: &str, context_tag: &str) -> Result<Self, &'static str> {
-        let sink = ArenaSink { arena: RefCell::new(Self::new()), names: RefCell::new(BTreeMap::new()) };
-        let qn = QualName::new(None, Namespace::from("http://www.w3.org/1999/xhtml"), LocalName::from(context_tag));
-        Self::parse_bounded(parse_fragment(sink, ParseOpts::default(), qn, Vec::new(), false), html)
+        let sink = ArenaSink {
+            arena: RefCell::new(Self::new()),
+            names: RefCell::new(BTreeMap::new()),
+        };
+        let qn = QualName::new(
+            None,
+            Namespace::from("http://www.w3.org/1999/xhtml"),
+            LocalName::from(context_tag),
+        );
+        Self::parse_bounded(
+            parse_fragment(sink, ParseOpts::default(), qn, Vec::new(), false),
+            html,
+        )
     }
 
     fn allocate(&mut self, kind: NodeKind) -> NodeId {
@@ -112,12 +156,21 @@ impl DomArena {
             return id;
         }
         let id = self.nodes.len();
-        self.nodes.push(DomNode { id, parent: None, children: Vec::new(), kind });
+        self.nodes.push(DomNode {
+            id,
+            parent: None,
+            children: Vec::new(),
+            kind,
+        });
         id
     }
 
     pub fn create_element(&mut self, tag: &str, attrs: BTreeMap<String, String>) -> NodeId {
-        self.allocate(NodeKind::Element { tag: tag.to_ascii_lowercase(), attrs, template_contents: None })
+        self.allocate(NodeKind::Element {
+            tag: tag.to_ascii_lowercase(),
+            attrs,
+            template_contents: None,
+        })
     }
 
     pub fn create_text(&mut self, text: &str) -> NodeId {
@@ -125,14 +178,29 @@ impl DomArena {
     }
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
-        self.remove_from_parent(child);
-        if parent < self.nodes.len() && child < self.nodes.len() {
-            self.nodes[child].parent = Some(parent);
-            self.nodes[parent].children.push(child);
+        if child == self.doc_id
+            || parent >= self.nodes.len()
+            || child >= self.nodes.len()
+            || parent == child
+        {
+            return;
         }
+        if !self.nodes[child].children.is_empty() {
+            let mut ancestor = self.nodes[parent].parent;
+            while let Some(id) = ancestor {
+                if id == child {
+                    return;
+                }
+                ancestor = self.nodes[id].parent;
+            }
+        }
+        self.remove_from_parent(child);
+        self.nodes[child].parent = Some(parent);
+        self.nodes[parent].children.push(child);
     }
 
     pub fn remove_from_parent(&mut self, target: NodeId) {
+        self.keys.take();
         if let Some(parent) = self.nodes.get_mut(target).and_then(|n| n.parent.take()) {
             if let Some(pnode) = self.nodes.get_mut(parent) {
                 pnode.children.retain(|&c| c != target);
@@ -141,11 +209,16 @@ impl DomArena {
     }
 
     fn clear_children(&mut self, parent: NodeId) {
+        self.keys.take();
         let mut removed = std::mem::take(&mut self.nodes[parent].children);
         while let Some(id) = removed.pop() {
             let node = &mut self.nodes[id];
-            removed.append(&mut node.children);
-            if let NodeKind::Element { template_contents: Some(n), .. } = &node.kind {
+            removed.extend(std::mem::take(&mut node.children));
+            if let NodeKind::Element {
+                template_contents: Some(n),
+                ..
+            } = &node.kind
+            {
                 removed.push(*n);
             }
             node.kind = NodeKind::Document;
@@ -154,7 +227,11 @@ impl DomArena {
         }
     }
 
-    pub fn replace_children_from_html(&mut self, parent: NodeId, html: &str) -> Result<(), &'static str> {
+    pub fn replace_children_from_html(
+        &mut self,
+        parent: NodeId,
+        html: &str,
+    ) -> Result<(), &'static str> {
         let tag = self.tag_name(parent).ok_or("Invalid fragment parent")?;
         let frag = Self::parse_fragment_html(html, tag)?;
         let root = frag.find_first_tag("html").ok_or("Invalid HTML fragment")?;
@@ -205,41 +282,50 @@ impl DomArena {
     }
 
     pub fn attr(&self, id: NodeId, key: &str) -> Option<&str> {
-        self.attrs(id)?.get(&key.to_ascii_lowercase()).map(|s| s.as_str())
+        self.attrs(id)?
+            .get(&key.to_ascii_lowercase())
+            .map(|s| s.as_str())
     }
 
     pub fn set_attr(&mut self, id: NodeId, key: &str, value: &str) {
+        if key.eq_ignore_ascii_case("id") || key.eq_ignore_ascii_case("for") {
+            self.keys.take();
+        }
         if let Some(NodeKind::Element { attrs, .. }) = self.nodes.get_mut(id).map(|n| &mut n.kind) {
             attrs.insert(key.to_ascii_lowercase(), value.to_string());
         }
     }
 
     pub fn remove_attr(&mut self, id: NodeId, key: &str) {
+        if key.eq_ignore_ascii_case("id") || key.eq_ignore_ascii_case("for") {
+            self.keys.take();
+        }
         if let Some(NodeKind::Element { attrs, .. }) = self.nodes.get_mut(id).map(|n| &mut n.kind) {
             attrs.remove(&key.to_ascii_lowercase());
         }
     }
 
     pub fn set_style_prop(&mut self, id: NodeId, prop: &str, value: &str) {
-        let mut map = BTreeMap::new();
-        if let Some(existing) = self.attr(id, "style") {
-            for decl in existing.split(';') {
-                if let Some((k, v)) = decl.split_once(':') {
-                    let kk = k.trim().to_ascii_lowercase();
-                    if !kk.is_empty() {
-                        map.insert(kk, v.trim().to_string());
-                    }
-                }
+        let property = prop.trim().to_ascii_lowercase();
+        let mut style = String::new();
+        for decl in crate::css::parse_declarations(self.attr(id, "style").unwrap_or("")) {
+            if decl.property == property {
+                continue;
             }
+            style.push_str(&decl.property);
+            style.push(':');
+            style.push_str(&decl.value);
+            if decl.important {
+                style.push_str(" !important");
+            }
+            style.push(';');
         }
-        let pk = prop.trim().to_ascii_lowercase();
-        if value.trim().is_empty() {
-            map.remove(&pk);
-        } else {
-            map.insert(pk, value.trim().to_string());
+        if !value.trim().is_empty() {
+            style.push_str(&property);
+            style.push(':');
+            style.push_str(value.trim());
         }
-        let joined = map.into_iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(";");
-        self.set_attr(id, "style", &joined);
+        self.set_attr(id, "style", &style);
     }
 
     pub fn set_text_content(&mut self, id: NodeId, text: &str) {
@@ -272,7 +358,12 @@ impl DomArena {
         match &self.nodes[id].kind {
             NodeKind::Text(t) => out.push_str(t),
             NodeKind::Element { tag, .. } => {
-                if skip_non_visual && matches!(tag.as_str(), "script" | "style" | "head" | "title" | "meta" | "link" | "template") {
+                if skip_non_visual
+                    && matches!(
+                        tag.as_str(),
+                        "script" | "style" | "head" | "title" | "meta" | "link" | "template"
+                    )
+                {
                     return;
                 }
                 if tag == "br" {
@@ -282,7 +373,23 @@ impl DomArena {
                 for &c in &self.nodes[id].children {
                     self.collect_text(c, out, skip_non_visual);
                 }
-                if skip_non_visual && matches!(tag.as_str(), "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "article" | "section" | "button") {
+                if skip_non_visual
+                    && matches!(
+                        tag.as_str(),
+                        "div"
+                            | "p"
+                            | "h1"
+                            | "h2"
+                            | "h3"
+                            | "h4"
+                            | "h5"
+                            | "h6"
+                            | "li"
+                            | "article"
+                            | "section"
+                            | "button"
+                    )
+                {
                     out.push(' ');
                 }
             }
@@ -322,7 +429,9 @@ impl DomArena {
     }
 
     pub fn title(&self) -> String {
-        self.find_first_tag("title").map(|id| self.text_content(id).trim().to_string()).unwrap_or_default()
+        self.find_first_tag("title")
+            .map(|id| self.text_content(id).trim().to_string())
+            .unwrap_or_default()
     }
 
     pub fn stylesheets(&self) -> Vec<(String, String)> {
@@ -336,31 +445,107 @@ impl DomArena {
     pub fn scripts(&self) -> Vec<(Option<String>, String)> {
         self.collect_tags("script")
             .into_iter()
-            .map(|id| (self.attr(id, "src").map(|s| s.to_string()), self.text_content(id)))
+            .map(|id| {
+                (
+                    self.attr(id, "src").map(|s| s.to_string()),
+                    self.text_content(id),
+                )
+            })
             .collect()
     }
 
+    fn keys(&self) -> &DocumentKeys {
+        self.keys.get_or_init(|| {
+            let mut keys = DocumentKeys {
+                nodes: vec![String::new(); self.nodes.len()],
+                ..Default::default()
+            };
+            self.collect_keys(self.doc_id, "", &mut keys);
+            keys
+        })
+    }
+
     pub fn node_key(&self, id: NodeId) -> String {
-        if let Some(el_id) = self.attr(id, "id") {
-            if !el_id.is_empty() {
-                return format!("#{el_id}");
+        self.keys().nodes.get(id).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn accessible_label(&self, id: NodeId) -> Option<String> {
+        if let Some(refs) = self.attr(id, "aria-labelledby") {
+            let words = refs
+                .split_ascii_whitespace()
+                .take(32)
+                .filter_map(|key| self.keys().ids.get(key))
+                .map(|&i| self.visible_text(i))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !words.trim().is_empty() {
+                return Some(words);
             }
         }
-        let mut parts = Vec::new();
-        let mut cur = Some(id);
-        while let Some(cid) = cur {
-            let n = &self.nodes[cid];
-            if let NodeKind::Element { tag, .. } = &n.kind {
-                let idx = n
-                    .parent
-                    .map(|p| self.nodes[p].children.iter().filter(|&&s| self.tag_name(s) == Some(tag.as_str())).position(|&s| s == cid).unwrap_or(0))
-                    .unwrap_or(0);
-                parts.push(format!("{tag}[{idx}]"));
-            }
-            cur = n.parent;
+        if let Some(label) = self.attr(id, "aria-label").filter(|s| !s.trim().is_empty()) {
+            return Some(label.into());
         }
-        parts.reverse();
-        parts.join(">")
+        if self.tag_name(id) == Some("img") {
+            return self.attr(id, "alt").map(str::to_owned);
+        }
+        if matches!(
+            self.tag_name(id),
+            Some("input" | "button" | "textarea" | "select")
+        ) {
+            if let Some(labels) = self
+                .attr(id, "id")
+                .and_then(|key| self.keys().labels.get(key))
+            {
+                return Some(
+                    labels
+                        .iter()
+                        .map(|&i| self.visible_text(i))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+            let mut parent = self.nodes[id].parent;
+            while let Some(p) = parent {
+                if self.tag_name(p) == Some("label") && self.attr(p, "for").is_none() {
+                    return Some(self.visible_text(p));
+                }
+                parent = self.nodes[p].parent;
+            }
+        }
+        None
+    }
+
+    fn collect_keys(&self, parent: NodeId, prefix: &str, keys: &mut DocumentKeys) {
+        let mut siblings = BTreeMap::new();
+        for &id in &self.nodes[parent].children {
+            let Some(tag) = self.tag_name(id) else {
+                continue;
+            };
+            let index = siblings.entry(tag).or_insert(0);
+            let path = if prefix.len() + tag.len() > 1024 {
+                format!("node[{id}]")
+            } else {
+                let separator = if prefix.is_empty() { "" } else { ">" };
+                format!("{prefix}{separator}{tag}[{index}]")
+            };
+            *index += 1;
+            // Only the first occurrence owns an HTML id. Keep later elements addressable.
+            keys.nodes[id] = match self.attr(id, "id") {
+                Some(key)
+                    if !key.is_empty() && key.len() <= 1024 && !keys.ids.contains_key(key) =>
+                {
+                    keys.ids.insert(key.into(), id);
+                    format!("#{key}")
+                }
+                _ => path.clone(),
+            };
+            if tag == "label" {
+                if let Some(target) = self.attr(id, "for") {
+                    keys.labels.entry(target.into()).or_default().push(id);
+                }
+            }
+            self.collect_keys(id, &path, keys);
+        }
     }
 
     pub fn serialize_html(&self, id: NodeId) -> String {
@@ -394,7 +579,10 @@ impl DomArena {
                     out.push('"');
                 }
                 out.push('>');
-                if matches!(tag.as_str(), "br" | "img" | "input" | "meta" | "link" | "hr") {
+                if matches!(
+                    tag.as_str(),
+                    "br" | "img" | "input" | "meta" | "link" | "hr"
+                ) {
                     return;
                 }
                 for &c in &self.nodes[id].children {
@@ -404,7 +592,23 @@ impl DomArena {
                 out.push_str(tag);
                 out.push('>');
             }
-            NodeKind::Text(t) => out.push_str(t),
+            NodeKind::Text(t) => {
+                let parent = self.nodes[id]
+                    .parent
+                    .and_then(|parent| self.tag_name(parent));
+                if matches!(parent, Some("script" | "style")) {
+                    out.push_str(t);
+                } else {
+                    for ch in t.chars() {
+                        match ch {
+                            '&' => out.push_str("&amp;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            _ => out.push(ch),
+                        }
+                    }
+                }
+            }
             NodeKind::Comment(c) => {
                 out.push_str("<!--");
                 out.push_str(c);
@@ -422,7 +626,10 @@ struct ArenaSink {
 impl TreeSink for ArenaSink {
     type Handle = NodeId;
     type Output = DomArena;
-    type ElemName<'a> = Ref<'a, QualName> where Self: 'a;
+    type ElemName<'a>
+        = Ref<'a, QualName>
+    where
+        Self: 'a;
 
     fn finish(self) -> Self::Output {
         self.arena.into_inner()
@@ -438,15 +645,28 @@ impl TreeSink for ArenaSink {
         Ref::map(self.names.borrow(), |names| &names[target])
     }
 
-    fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Self::Handle {
+    fn create_element(
+        &self,
+        name: QualName,
+        attrs: Vec<Attribute>,
+        flags: ElementFlags,
+    ) -> Self::Handle {
         let mut attr_map = BTreeMap::new();
         for a in attrs {
-            attr_map.insert(a.name.local.to_string().to_ascii_lowercase(), a.value.to_string());
+            attr_map.insert(
+                a.name.local.to_string().to_ascii_lowercase(),
+                a.value.to_string(),
+            );
         }
         let mut arena = self.arena.borrow_mut();
         let template_contents = if flags.template {
             let tid = arena.nodes.len();
-            arena.nodes.push(DomNode { id: tid, parent: None, children: Vec::new(), kind: NodeKind::Document });
+            arena.nodes.push(DomNode {
+                id: tid,
+                parent: None,
+                children: Vec::new(),
+                kind: NodeKind::Document,
+            });
             Some(tid)
         } else {
             None
@@ -456,7 +676,11 @@ impl TreeSink for ArenaSink {
             id,
             parent: None,
             children: Vec::new(),
-            kind: NodeKind::Element { tag: name.local.to_string().to_ascii_lowercase(), attrs: attr_map, template_contents },
+            kind: NodeKind::Element {
+                tag: name.local.to_string().to_ascii_lowercase(),
+                attrs: attr_map,
+                template_contents,
+            },
         });
         drop(arena);
         self.names.borrow_mut().insert(id, name);
@@ -466,7 +690,12 @@ impl TreeSink for ArenaSink {
     fn create_comment(&self, text: StrTendril) -> Self::Handle {
         let mut arena = self.arena.borrow_mut();
         let id = arena.nodes.len();
-        arena.nodes.push(DomNode { id, parent: None, children: Vec::new(), kind: NodeKind::Comment(text.to_string()) });
+        arena.nodes.push(DomNode {
+            id,
+            parent: None,
+            children: Vec::new(),
+            kind: NodeKind::Comment(text.to_string()),
+        });
         id
     }
 
@@ -491,7 +720,12 @@ impl TreeSink for ArenaSink {
         }
     }
 
-    fn append_based_on_parent_node(&self, element: &Self::Handle, prev_element: &Self::Handle, child: NodeOrText<Self::Handle>) {
+    fn append_based_on_parent_node(
+        &self,
+        element: &Self::Handle,
+        prev_element: &Self::Handle,
+        child: NodeOrText<Self::Handle>,
+    ) {
         let has_parent = self.arena.borrow().nodes[*element].parent.is_some();
         if has_parent {
             self.append_before_sibling(element, child);
@@ -500,11 +734,20 @@ impl TreeSink for ArenaSink {
         }
     }
 
-    fn append_doctype_to_document(&self, _name: StrTendril, _public_id: StrTendril, _system_id: StrTendril) {}
+    fn append_doctype_to_document(
+        &self,
+        _name: StrTendril,
+        _public_id: StrTendril,
+        _system_id: StrTendril,
+    ) {
+    }
 
     fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {
         match &self.arena.borrow().nodes[*target].kind {
-            NodeKind::Element { template_contents: Some(id), .. } => *id,
+            NodeKind::Element {
+                template_contents: Some(id),
+                ..
+            } => *id,
             _ => panic!("not a template"),
         }
     }
@@ -522,11 +765,19 @@ impl TreeSink for ArenaSink {
         let Some(parent) = arena.nodes[*sibling].parent else {
             return;
         };
-        let pos = arena.nodes[parent].children.iter().position(|&c| c == *sibling).unwrap_or(0);
+        let pos = arena.nodes[parent]
+            .children
+            .iter()
+            .position(|&c| c == *sibling)
+            .unwrap_or(0);
         match new_node {
             NodeOrText::AppendNode(id) => {
                 arena.remove_from_parent(id);
-                let pos = arena.nodes[parent].children.iter().position(|&c| c == *sibling).unwrap_or(0);
+                let pos = arena.nodes[parent]
+                    .children
+                    .iter()
+                    .position(|&c| c == *sibling)
+                    .unwrap_or(0);
                 arena.nodes[id].parent = Some(parent);
                 arena.nodes[parent].children.insert(pos, id);
             }
@@ -549,7 +800,8 @@ impl TreeSink for ArenaSink {
         let mut arena = self.arena.borrow_mut();
         if let NodeKind::Element { attrs: map, .. } = &mut arena.nodes[*target].kind {
             for a in attrs {
-                map.entry(a.name.local.to_string().to_ascii_lowercase()).or_insert_with(|| a.value.to_string());
+                map.entry(a.name.local.to_string().to_ascii_lowercase())
+                    .or_insert_with(|| a.value.to_string());
             }
         }
     }

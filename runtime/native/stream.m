@@ -72,7 +72,9 @@ static void RunLane(NSString *key) {
 
 void BNKEnqueue(NSString *domain, NSString *name, Object args, NSString *script) {
     NSString *key;
-    if ([domain isEqual:@"web"] || ([domain isEqual:@"scene"] && ![name isEqual:@"scene_diff"])) {
+    if (args[@"sceneTabId"]) {
+        key = [@"tab:" stringByAppendingString:args[@"sceneTabId"]];
+    } else if ([domain isEqual:@"web"] || ([domain isEqual:@"scene"] && ![name isEqual:@"scene_diff"])) {
         key = [@"tab:" stringByAppendingString:args[@"tabId"] ?: @"default"];
     } else if ([domain isEqual:@"scene"]) {
         key = @"scene:diff";
@@ -114,7 +116,7 @@ uint64_t bnk_host_line(void) {
                 dispatch_semaphore_signal(space);
                 return Store(line);
             }
-            if (eof && !incoming.count && !outstanding) return 0;
+            if (eof && !incoming.count && !outstanding) { SceneShutdown(); return 0; }
             Pump();
         }
     }

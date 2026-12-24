@@ -1,5 +1,5 @@
 import CBloodNativeKit
-import Foundation
+import AppKit
 
 public struct NativeKitError: LocalizedError {
     public let tool: String
@@ -48,6 +48,15 @@ public enum NativeKit {
             throw NativeKitError(tool: tool, message: message, code: body["code"] as? String ?? "operation_failed")
         }
         return result
+    }
+
+    /// An embedded Scene view is detached when its owning tab closes.
+    public static func sceneView(tabID: String = "default") throws -> NSView {
+        let address = Array(tabID.utf8).withUnsafeBufferPointer { bnk_scene_view($0.baseAddress, $0.count) }
+        guard let pointer = UnsafeRawPointer(bitPattern: UInt(address)) else {
+            throw NativeKitError(tool: "sceneView", message: "Expected an open Scene tab on the main thread")
+        }
+        return Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
     }
 
     public static func tools() throws -> [[String: Any]] {

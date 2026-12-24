@@ -60,6 +60,13 @@ final class Desktop: NSObject, NSWindowDelegate {
             _ = try tab.capturePNG()
             preconditionFailure("Closed tab accepted a capture")
         } catch is NativeKitError {}
+        try NativeKit.call("preview_open", ["backend":"scene", "clock":"manual", "url":"about:blank"])
+        let scene = try NativeKit.sceneView()
+        host.addSubview(scene)
+        try NativeKit.call("clock_step", ["mode":"manual", "frames":1])
+        precondition(scene.superview === host && scene.layer?.contents != nil)
+        try NativeKit.call("preview_close")
+        precondition(scene.superview == nil && scene.layer?.contents == nil)
         print("Desktop embedding passed")
     }
 }

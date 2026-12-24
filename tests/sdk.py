@@ -20,6 +20,15 @@ def png_size(data):
     return struct.unpack('>II', data[16:24])
 
 
+def check_scene(package):
+    # Exercise the shipped module map and its link directives, including Rust.
+    root = package/'CBloodNativeKit.xcframework/macos-arm64'
+    source = Path(__file__).resolve().with_name('abi.c')
+    run(package, 'clang', '-Wall', '-Wextra', '-Werror', '-fmodules', '-fmodules-cache-path=modules',
+        source, '-I', root/'Headers', root/'libCBloodNativeKit.a', '-o', 'scene-abi')
+    assert 'Scene C ABI passed' in run(package, './scene-abi')
+
+
 def check_python(package, url, output, catalog):
     sys.path.insert(0, str(package / 'python'))
     from blood_native_kit import KitError, Session
@@ -70,6 +79,11 @@ def main():
         tmp = Path(directory).resolve()
         run(tmp, 'ditto', '-x', '-k', Path(sys.argv[1]).resolve(), tmp)
         package = tmp / 'BloodNativeKit'
+        # Panic locations and Mach-O debug maps must not identify the builder.
+        for product in package.rglob('*'):
+            if product.is_file():
+                data = product.read_bytes()
+                assert b'/Users/' not in data and b'/private/var/folders/' not in data, product.relative_to(package)
         public = tmp / 'web'
         public.mkdir()
         (public / 'index.html').write_text('<title>SDK</title><p>fixture</p>')
@@ -86,6 +100,7 @@ def main():
         run(package, 'clang', '-Wall', '-Wextra', '-Werror', 'examples/catalog.c',
             '-Iinclude', '-Llib', '-lbnk', '-Wl,-rpath,@loader_path/lib', '-o', 'catalog')
         assert json.loads(run(package, './catalog')) == catalog
+        check_scene(package)
         output = tmp / 'web capture.png'
         with site(public) as url:
             check_python(package, url, output, catalog)
@@ -105,7 +120,7 @@ def main():
         assert run(package, 'node', 'examples/session.mts').strip() == 'one, two'
         assert all(item['_meta']['version'] == (3 if item['_meta']['capability'] == 'scene' else 2) for item in catalog)
         print('Extracted CLI, C, Python, Rust, Node, TypeScript and MCP passed', flush=True)
-        desktop = run(package, 'swift', 'run', '--package-path', 'examples/Desktop',
+        desktop = run(package, 'swift', 'run', '--jobs', os.environ.get('JOBS', '2'), '--package-path', 'examples/Desktop',
                       '-c', 'release', 'Desktop', '--check')
         assert 'Desktop embedding passed' in desktop
         print(desktop.strip())

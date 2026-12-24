@@ -12,3 +12,10 @@ scene-ir = { path = "../scene-ir" }
 scene-js = { path = "../scene-js" }
 scene-layout = { path = "../scene-layout" }
 serde_json = "1.0"
+cssparser = "0.38"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
+read-fonts = "0.41"
+
+[features]
+vello = ["scene-gpu/vello"]

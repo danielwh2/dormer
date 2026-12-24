@@ -1,4 +1,6 @@
 #import "tab.h"
+#import <QuartzCore/QuartzCore.h>
+#import <IOSurface/IOSurface.h>
 
 void Append(NSMutableArray *events, id entry) {
     if (events.count >= 200) [events removeObjectAtIndex:0];
@@ -6,11 +8,114 @@ void Append(NSMutableArray *events, id entry) {
 }
 
 static NSMutableDictionary<NSString *,BNKTab *> *tabs;
-BOOL BNKCanAddTab(NSString *key) {
-    if (tabs[key] || tabs.count >= 32) return NO;
-    Object scene = SceneRustCall(@"scene_has_tab", @{@"tabId":key});
-    return !scene[@"error"] && ![scene[@"present"] boolValue] && tabs.count + [scene[@"count"] unsignedIntegerValue] < 32;
+// Reservations live on the main thread so pending opens and forks count too.
+static NSMutableSet<NSString *> *sceneTabs;
+// The borrowed WKWebView ABI remains separate. Scene draws only when requested
+// by an embedded host, from the same frame used by scene_query.
+extern IOSurfaceRef bnk_scene_copy_surface(const uint8_t *key, size_t len, uint8_t *stamp) CF_RETURNS_RETAINED;
+@interface BNKSceneView : NSView {
+    @public uint8_t stamp[64];
 }
+@property(copy) NSString *tabId;
+@property NSSize viewport;
+@end
+
+@implementation BNKSceneView
+- (BOOL)isFlipped { return YES; }
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.tabId || NSIsEmptyRect(self.bounds)) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    Object args = @{@"tabId":self.tabId, @"action":@"click",
+        @"x":@(p.x * self.viewport.width / self.bounds.size.width),
+        @"y":@(p.y * self.viewport.height / self.bounds.size.height)};
+    DispatchScene(@"preview_act",args,^(Object result){ (void)result; });
+}
+@end
+
+static NSMutableDictionary<NSString *,BNKSceneView *> *sceneViews;
+
+static BOOL UpdateSceneView(BNKSceneView *view, NSString *key) {
+    NSData *data = [key dataUsingEncoding:NSUTF8StringEncoding];
+    IOSurfaceRef surface = bnk_scene_copy_surface(data.bytes,data.length,view->stamp);
+    if (!surface) return NO;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    NSSize size = NSMakeSize(IOSurfaceGetWidth(surface)/2.0,IOSurfaceGetHeight(surface)/2.0);
+    if (!NSEqualSizes(view.viewport,size)) {
+        view.viewport = size;
+        [view setFrameSize:size];
+    }
+    view.layer.contentsScale = 2;
+    view.layer.contents = CFBridgingRelease(surface);
+    [CATransaction commit];
+    return YES;
+}
+
+uint64_t bnk_host_scene_view(const void *bytes, size_t length) {
+    @autoreleasepool {
+        if (Streaming() || !NSThread.isMainThread) return 0;
+        NSString *key = Text(bytes,length);
+        if (!key || ![sceneTabs containsObject:key]) return 0;
+        if (!sceneViews) sceneViews = [NSMutableDictionary dictionary];
+        BNKSceneView *view = sceneViews[key];
+        if (!view) {
+            view = [[BNKSceneView alloc] initWithFrame:NSZeroRect];
+            view.tabId = key;
+            view.wantsLayer = YES;
+            if (!UpdateSceneView(view,key)) return 0;
+            sceneViews[key] = view;
+        }
+        return (uintptr_t)(__bridge void *)view;
+    }
+}
+
+static BOOL BNKCanAddTab(NSString *key) {
+    return !tabs[key] && ![sceneTabs containsObject:key] && tabs.count + sceneTabs.count < 32;
+}
+
+static void WaitForScene(Object probe, double deadline, Reply done) {
+    SceneSubmit(^Object { return SceneRustCall(@"preview_wait_for",probe); }, ^(Object result) {
+        if (![result[@"code"] isEqual:@"timeout"] || ![result[@"clockMode"] isEqual:@"live"])
+            return done(result);
+        double left = deadline - NSProcessInfo.processInfo.systemUptime;
+        if (left <= 0) return done(result);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,MIN(0.016,left)*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+            WaitForScene(probe,deadline,done);
+        });
+    });
+}
+
+void DispatchScene(NSString *name, Object args, Reply done) {
+    if (Streaming() && [name isEqual:@"preview_wait_for"]) {
+        // The tab lane remains reserved, while the worker can serve unrelated tabs.
+        NSMutableDictionary *probe = [args mutableCopy];
+        probe[@"timeoutMs"] = @0;
+        double deadline = NSProcessInfo.processInfo.systemUptime + [args[@"timeoutMs"] ?: @15000 doubleValue]/1000;
+        return WaitForScene(probe,deadline,done);
+    }
+    NSString *key = args[@"tabId"] ?: @"default";
+    NSString *newKey = [name isEqual:@"preview_open"] ? key : args[@"newTabId"];
+    if (newKey) {
+        if (!BNKCanAddTab(newKey)) return done(Failure(@"Duplicate tab or tab limit reached"));
+        if (!sceneTabs) sceneTabs = [NSMutableSet set];
+        [sceneTabs addObject:newKey];
+    }
+    SceneSubmit(^Object { return SceneRustCall(name,args); }, ^(Object result) {
+        if (newKey && (result[@"error"] || result[@"fallback"])) [sceneTabs removeObject:newKey];
+        BNKSceneView *view = sceneViews[key];
+        if ([name isEqual:@"preview_close"] && result[@"closed"]) {
+            [sceneTabs removeObject:key];
+            view.tabId = nil;
+            [view removeFromSuperview];
+            view.layer.contents = nil;
+            [sceneViews removeObjectForKey:key];
+        } else if (view && !result[@"error"] && !args[@"sceneId"] && ![name isEqual:@"scene_diff"]) {
+            UpdateSceneView(view,key);
+        }
+        done(result);
+    });
+}
+
 NSView *BNKView(NSString *tab) { return tabs[tab ?: @"default"].web; }
 BNKTab *BNKTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
 
@@ -36,6 +141,7 @@ BNKTab *BNKTabForKey(NSString *key) { return tabs[key ?: @"default"]; }
         @"backend":_backend ?: @"wk", @"clockMode":_clockMode ?: @"live"};
 }
 - (void)dispose {
+    ForgetWKScenes(_key);
     BNKCancelTransfers(self);
     [_web stopLoading];
     [_web.configuration.userContentController removeAllScriptMessageHandlers];
@@ -99,6 +205,8 @@ void Popup(BNKTab *parent, NSURL *url) {
     }];
 }
 
+static void OpenWK(NSString *key, Object args, NSString *hook, double timeout, Object fallback, Reply done);
+
 static void Open(NSString *key, Object args, NSString *hook, double timeout, Reply done) {
     if (!BNKCanAddTab(key)) return done(Failure(@"Duplicate tab or tab limit reached"));
     NSURL *url = [NSURL URLWithString:args[@"url"]];
@@ -108,20 +216,25 @@ static void Open(NSString *key, Object args, NSString *hook, double timeout, Rep
         return done(Failure(@"An origin lock requires a concrete origin"));
     if (root && (!root.isAbsolutePath || args[@"profile"])) return done(Failure(@"Local tabs need an absolute root and ephemeral profile"));
     NSString *requestedBackend = args[@"backend"] ?: @"wk";
-    Object fallback = nil;
-    if (![requestedBackend isEqual:@"wk"]) {
-        Object check = SceneRustCall(@"scene_can_open", args);
-        if (check[@"error"]) return done(check);
-        if ([check[@"ok"] boolValue]) {
-            Object result = SceneRustCall(@"preview_open", args);
-            if (![result[@"fallback"] boolValue]) return done(result);
-            fallback = result;
-        } else {
-            fallback = check;
-        }
+    if ([requestedBackend isEqual:@"wk"]) return OpenWK(key,args,hook,timeout,nil,done);
+    // This capability check is stateless. Only the owner thread loads a document.
+    Object check = SceneRustCall(@"scene_can_open", args);
+    if (check[@"error"]) return done(check);
+    if (![check[@"ok"] boolValue]) {
         if (![requestedBackend isEqual:@"auto"])
-            return done(Problem(@"unsupported_backend", fallback[@"detail"] ?: @"Unsupported Scene option"));
+            return done(Problem(@"unsupported_backend", check[@"detail"] ?: @"Unsupported Scene option"));
+        return OpenWK(key,args,hook,timeout,check,done);
     }
+    DispatchScene(@"preview_open",args,^(Object result) {
+        if (![result[@"fallback"] boolValue]) return done(result);
+        @try { OpenWK(key,args,hook,timeout,result,done); }
+        @catch (NSException *e) { done(Failure(e.reason)); }
+    });
+}
+
+static void OpenWK(NSString *key, Object args, NSString *hook, double timeout, Object fallback, Reply done) {
+    NSURL *url = [NSURL URLWithString:args[@"url"]];
+    NSString *root = args[@"root"];
     if ([args[@"clock"] isEqual:@"manual"])
         return done(Problem(@"unsupported_backend", @"Manual deterministic clock requires backend='scene'"));
     WKWebsiteDataStore *store;
@@ -204,7 +317,7 @@ void WebCall(NSString *name, Object args, NSString *script, Reply done) {
     BNKTab *tab = tabs[key];
     double timeout = [args[@"timeoutMs"] ?: @15000 doubleValue] / 1000;
     if ([name isEqual:@"preview_open"]) return Open(key,args,script,timeout,done);
-    if (!tab) return done(SceneRustCall(name,args));
+    if (!tab) return DispatchScene(name,args,done);
     if ([name isEqual:@"preview_status"]) return done(tab.status);
     if ([name isEqual:@"preview_close"]) { [tab dispose]; return done(@{@"closed":key}); }
     if ([name isEqual:@"preview_handoff"]) return done(Handoff(tab,[args[@"show"] boolValue]));

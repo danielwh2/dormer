@@ -23,9 +23,15 @@ test "protocol rejects unsupported routes and ambiguous scene operations" {
     for item in registry.entries() {
         let cases: Vec<str> = match item.tool.name {
             "preview_open" => [r#"{"url":"about:blank","backend":"other"}"#, r#"{"url":"about:blank","clock":"paused"}"#],
+            "tab_fork" => [r#"{"newTabId":"child","cloneJsMode":"process"}"#],
             "scene_render" => [r#"{"sceneId":""}"#, r#"{"format":"iosurface","output":"/tmp/frame.png"}"#],
             "clock_step" => [r#"{"mode":"manual","frames":1,"deltaMs":2}"#],
             "media_transcode" => [
+                r#"{"output":"/tmp/out.mp4","codec":"h264","sceneTabId":"demo"}"#,
+                r#"{"output":"/tmp/out.mp4","codec":"h264","sceneTabId":"demo","frameCount":0}"#,
+                r#"{"output":"/tmp/out.mp4","codec":"h264","sceneTabId":"demo","frameCount":3601}"#,
+                r#"{"output":"/tmp/out.mp4","codec":"h264","sceneTabId":"demo","frameCount":2,"iosurfaceIds":[1]}"#,
+                r#"{"output":"/tmp/out.mp4","codec":"h264","path":"x","frameCount":2}"#,
                 r#"{"output":"/tmp/out.mp4","codec":"h264"}"#,
                 r#"{"output":"/tmp/out.mp4","codec":"h264","path":"x","iosurfaceIds":[1]}"#,
                 r#"{"output":"/tmp/out.mp4","codec":"h264","iosurfaceIds":[1,1]}"#,
@@ -36,7 +42,32 @@ test "protocol rejects unsupported routes and ambiguous scene operations" {
         }
         for bad in cases { assert !registry.validate(item, std.json.Cursor.new(bad))?.is_empty() }
         if item.tool.name == "media_transcode" {
+            assert item.tool.schema().contains("oneOf")
+            assert registry.validate(item, std.json.Cursor.new(r#"{"output":"/tmp/out.mp4","codec":"hevc","sceneTabId":"demo","fps":30,"frameCount":120}"#))?.is_empty()
             assert registry.validate(item, std.json.Cursor.new(r#"{"output":"/tmp/out.mp4","codec":"h264","iosurfaceIds":[1,2],"fps":60}"#))?.is_empty()
         }
+    }
+}
+
+test "six Scene tools complete through JSON-RPC on a manual tab" {
+    provide { kit.Native } {
+        let opened = kit.rpc(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"preview_open","arguments":{"backend":"scene","clock":"manual","url":"about:blank","width":160,"height":90}}}"#)
+        assert std.json.Cursor.new(opened).field("result")?.field("structuredContent")?.field("backend")?.as_str()? == "scene"
+        let query = kit.rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scene_query"}}"#)
+        let before = std.json.Cursor.new(query).field("result")?.field("structuredContent")?.field("sceneId")?.as_str()?
+        let audit = kit.rpc(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scene_audit"}}"#)
+        assert std.json.Cursor.new(audit).field("result")?.field("structuredContent")?.field("issues")?.kind()? is .Array
+        let fork = kit.rpc(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tab_fork","arguments":{"newTabId":"child"}}}"#)
+        assert std.json.Cursor.new(fork).field("result")?.field("structuredContent")?.field("forkedFrom")?.as_str()? == "default"
+        let tick = kit.rpc(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"clock_step","arguments":{"tabId":"child","mode":"manual","deltaMs":50}}}"#)
+        let after = std.json.Cursor.new(tick).field("result")?.field("structuredContent")?.field("sceneId")?.as_str()?
+        assert before != after
+        let diff = kit.rpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"scene_diff\",\"arguments\":{\"fromSceneId\":\"$before\",\"toSceneId\":\"$after\"}}}")
+        assert std.json.Cursor.new(diff).field("result")?.field("structuredContent")?.field("changed")?.kind()? is .Bool
+        let shot = kit.rpc(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"scene_render","arguments":{"tabId":"child"}}}"#)
+        assert std.json.Cursor.new(shot).field("result")?.field("structuredContent")?.field("screenshot")?.field("width")?.as_u64()? == 320
+        assert shot.contains("image/png")
+        assert kit.call("preview_close", r#"{"tabId":"child"}"#).contains("closed")
+        assert kit.call("preview_close", "{}").contains("closed")
     }
 }

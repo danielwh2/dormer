@@ -1,109 +1,198 @@
+#[cfg(target_os = "macos")]
+use core_text::font::{new_from_name, CTFont};
+use scene_ir::FontData;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
 #[derive(Debug, Clone)]
 pub struct WrappedText {
     pub lines: Vec<String>,
     pub widths: Vec<f32>,
     pub total_height: f32,
     pub max_line_width: f32,
+    pub last_line_wrapped: bool,
 }
 
-#[cfg(target_os = "macos")]
-pub fn measure_text_width(text: &str, font_family: &str, font_size: f32, font_weight: u16) -> f32 {
-    use core_foundation::attributed_string::CFMutableAttributedString;
-    use core_foundation::base::{CFRange, TCFType};
-    use core_foundation::string::CFString;
-    use core_text::font::{new_from_name, CTFont};
-    use core_text::line::CTLine;
-    use core_text::string_attributes::kCTFontAttributeName;
+// Measure and paint share this cache for one frame. No page text survives the layout call.
+pub(crate) struct TextMeasurer<'a> {
+    custom: &'a BTreeMap<String, Arc<FontData>>,
+    #[cfg(not(target_os = "macos"))]
+    portable: scene_ir::portable_text::Fonts,
+    #[cfg(target_os = "macos")]
+    fonts: HashMap<(String, u32), CTFont>,
+    widths: HashMap<(String, u32, u16, String), f32>,
+}
 
-    if text.is_empty() {
-        return 0.0;
+impl<'a> TextMeasurer<'a> {
+    pub fn new(custom: &'a BTreeMap<String, Arc<FontData>>) -> Self {
+        Self {
+            custom,
+            #[cfg(target_os = "macos")]
+            fonts: HashMap::new(),
+            #[cfg(not(target_os = "macos"))]
+            portable: scene_ir::portable_text::Fonts::default(),
+            widths: HashMap::new(),
+        }
     }
-    let resolved = resolve_macos_font_name(font_family, font_weight);
-    let font: CTFont = new_from_name(&resolved, font_size as f64)
-        .or_else(|_| new_from_name(".AppleSystemUIFont", font_size as f64))
-        .unwrap_or_else(|_| new_from_name("Helvetica", font_size as f64).expect("Helvetica"));
-    let mut attr = CFMutableAttributedString::new();
-    let cf_text = CFString::new(text);
-    attr.replace_str(&cf_text, CFRange::init(0, 0));
-    let range = CFRange::init(0, cf_text.char_len());
-    unsafe {
-        attr.set_attribute(range, kCTFontAttributeName, &font);
+
+    pub fn custom_font(&self, family: &str) -> Option<&'a Arc<FontData>> {
+        if self.custom.is_empty() {
+            return None;
+        }
+        self.custom.get(&family.to_ascii_lowercase())
     }
-    let line = CTLine::new_with_attributed_string(attr.as_concrete_TypeRef());
-    line.get_typographic_bounds().width as f32
-}
 
-#[cfg(target_os = "macos")]
-pub fn resolve_macos_font_name(family: &str, weight: u16) -> String {
-    let fam = family.trim().to_ascii_lowercase();
-    let bold = weight >= 600;
-    match fam.as_str() {
-        "system-ui" | "-apple-system" | "sf pro" | "sf pro text" | "" => {
-            if bold { ".AppleSystemUIFontBold".into() } else { ".AppleSystemUIFont".into() }
-        }
-        "monospace" | "ui-monospace" | "jetbrains mono" | "sf mono" => {
-            if bold { "Menlo-Bold".into() } else { "Menlo-Regular".into() }
-        }
-        "serif" => {
-            if bold { "Times-Bold".into() } else { "Times-Roman".into() }
-        }
-        _ => family.to_string(),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn measure_text_width(text: &str, _font_family: &str, font_size: f32, font_weight: u16) -> f32 {
-    let factor = if font_weight >= 600 { 0.58 } else { 0.53 };
-    text.chars().count() as f32 * font_size * factor
-}
-
-pub fn wrap_text(
-    text: &str,
-    max_width: Option<f32>,
-    font_family: &str,
-    font_size: f32,
-    font_weight: u16,
-    line_height: f32,
-) -> WrappedText {
-    let mut lines = Vec::new();
-    let mut widths = Vec::new();
-    let limit = max_width.filter(|w| *w > 1.0 && w.is_finite());
-
-    for raw_para in text.split('\n') {
-        let para = raw_para.split_whitespace().collect::<Vec<_>>();
-        if para.is_empty() {
-            lines.push(String::new());
-            widths.push(0.0);
-            continue;
-        }
-        let mut current = String::new();
-        for word in para {
-            let candidate = if current.is_empty() {
-                word.to_string()
-            } else {
-                format!("{current} {word}")
-            };
-            let w = measure_text_width(&candidate, font_family, font_size, font_weight);
-            if let Some(lim) = limit {
-                if !current.is_empty() && w > lim {
-                    widths.push(measure_text_width(&current, font_family, font_size, font_weight));
-                    lines.push(std::mem::take(&mut current));
-                    current.push_str(word);
-                    continue;
+    #[cfg(target_os = "macos")]
+    fn font(&mut self, family: &str, size: f32, weight: u16) -> &CTFont {
+        let custom = self.custom_font(family);
+        let name = custom
+            .map(|f| f.family.clone())
+            .unwrap_or_else(|| scene_ir::resolve_macos_font_name(family, weight));
+        self.fonts
+            .entry((name, size.to_bits()))
+            .or_insert_with_key(|(name, _)| {
+                if let Some(ct) =
+                    custom.and_then(|f| core_text::font::new_from_buffer(&f.bytes).ok())
+                {
+                    return ct.clone_with_font_size(size as f64);
                 }
+                new_from_name(name, size as f64)
+                    .or_else(|_| new_from_name(".AppleSystemUIFont", size as f64))
+                    .unwrap_or_else(|_| new_from_name("Helvetica", size as f64).expect("Helvetica"))
+            })
+    }
+
+    pub fn normal_height(&mut self, family: &str, size: f32, weight: u16) -> f32 {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let font = self.custom_font(family).map(Arc::as_ref);
+            if let Some(metrics) = self.portable.measure("", family, size, weight, font) {
+                return metrics.height;
             }
-            current = candidate;
         }
-        if !current.is_empty() {
-            widths.push(measure_text_width(&current, font_family, font_size, font_weight));
+        #[cfg(target_os = "macos")]
+        {
+            let font = self.font(family, size, weight);
+            (font.ascent().round() + font.descent().round() + font.leading().round()).max(1.0)
+                as f32
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            (size * 1.2).round().max(1.0)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn measure_native(&mut self, text: &str, family: &str, size: f32, weight: u16) -> f32 {
+        use core_foundation::attributed_string::CFMutableAttributedString;
+        use core_foundation::base::{CFRange, TCFType};
+        use core_foundation::string::CFString;
+        use core_text::line::CTLine;
+        use core_text::string_attributes::kCTFontAttributeName;
+
+        let font = self.font(family, size, weight);
+        let mut attr = CFMutableAttributedString::new();
+        let cf_text = CFString::new(text);
+        attr.replace_str(&cf_text, CFRange::init(0, 0));
+        let range = CFRange::init(0, cf_text.char_len());
+        // CoreText exports its attribute key as an extern static.
+        attr.set_attribute(range, unsafe { kCTFontAttributeName }, font);
+        CTLine::new_with_attributed_string(attr.as_concrete_TypeRef())
+            .get_typographic_bounds()
+            .width as f32
+    }
+
+    fn measure(&mut self, text: &str, family: &str, size: f32, weight: u16) -> f32 {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let font = self.custom_font(family).map(Arc::as_ref);
+            if let Some(metrics) = self.portable.measure(text, family, size, weight, font) {
+                return metrics.width;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.measure_native(text, family, size, weight)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let factor = if weight >= 600 { 0.58 } else { 0.53 };
+            text.chars().count() as f32 * size * factor
+        }
+    }
+
+    fn width(&mut self, text: &str, family: &str, size: f32, weight: u16) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        if text.len() > 512 || family.len() > 128 {
+            return self.measure(text, family, size, weight);
+        }
+        let key = (family.to_owned(), size.to_bits(), weight, text.to_owned());
+        if let Some(&width) = self.widths.get(&key) {
+            return width;
+        }
+        let width = self.measure(text, family, size, weight);
+        if self.widths.len() < 4096 {
+            self.widths.insert(key, width);
+        }
+        width
+    }
+
+    pub fn wrap_text(
+        &mut self,
+        text: &str,
+        max_width: Option<f32>,
+        family: &str,
+        size: f32,
+        weight: u16,
+        line_height: f32,
+    ) -> WrappedText {
+        let mut lines = Vec::new();
+        let mut widths = Vec::new();
+        let mut last_line_wrapped = false;
+        let limit = max_width.unwrap_or(f32::INFINITY).max(0.0);
+        let mut measure = |s: &str| self.width(s, family, size, weight);
+
+        for raw in text.split('\n') {
+            last_line_wrapped = false;
+            let para = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let width = measure(&para);
+            if width <= limit || !para.contains(' ') {
+                lines.push(para);
+                widths.push(width);
+                continue;
+            }
+            // Use word advances to choose breaks. Shape each emitted line as a unit.
+            let space = measure(" ");
+            let mut current = String::new();
+            let mut used = 0.0;
+            for word in para.split(' ') {
+                let w = measure(word);
+                if !current.is_empty() && used + space + w > limit {
+                    last_line_wrapped = true;
+                    widths.push(measure(&current));
+                    lines.push(std::mem::take(&mut current));
+                    used = 0.0;
+                }
+                if !current.is_empty() {
+                    current.push(' ');
+                    used += space;
+                }
+                current.push_str(word);
+                used += w;
+            }
+            widths.push(measure(&current));
             lines.push(current);
         }
+        let max_line_width = widths.iter().copied().fold(0.0f32, f32::max);
+        let total_height = lines.len() as f32 * line_height;
+        WrappedText {
+            lines,
+            widths,
+            total_height,
+            max_line_width,
+            last_line_wrapped,
+        }
     }
-    if lines.is_empty() {
-        lines.push(String::new());
-        widths.push(0.0);
-    }
-    let max_line_width = widths.iter().copied().fold(0.0f32, f32::max);
-    let total_height = lines.len() as f32 * line_height;
-    WrappedText { lines, widths, total_height, max_line_width }
 }

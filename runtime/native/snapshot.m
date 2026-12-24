@@ -12,15 +12,15 @@ typedef struct {
 } Strip;
 
 static void CompressRows(Strip *strip, uint8_t *raw, uInt capacity, const uint8_t *src,
-                         size_t stride, size_t width, size_t rows, BOOL last) {
+                         size_t stride, size_t width, size_t rows, BOOL last, BOOL bgra) {
     uint8_t *out = raw;
     for (size_t y = 0; y < rows; y++, src += stride) {
         *out++ = 0; // PNG filter None
         for (size_t x = 0; x < width * 4; x += 4) {
             if (src[x + 3] != 255) return; // Let ImageIO handle premultiplied alpha.
-            *out++ = src[x + 2];
+            *out++ = src[x + (bgra ? 2 : 0)];
             *out++ = src[x + 1];
-            *out++ = src[x];
+            *out++ = src[x + (bgra ? 0 : 2)];
         }
     }
     strip->inputSize = (uInt)(out - raw);
@@ -80,6 +80,37 @@ static NSData *Assemble(const Strip *parts, uint32_t width, uint32_t height) {
     return data;
 }
 
+static NSData *EncodeRows(const uint8_t *pixels, size_t width, size_t height, size_t stride, BOOL bgra) {
+    size_t rawSize = (1 + 3 * width) * ((height + StripCount - 1) / StripCount);
+    uInt capacity = (uInt)compressBound(rawSize) + 16; // Space for a sync flush
+    // Use a single allocation so worker heaps don't retain whole strips.
+    uint8_t *scratch = malloc(StripCount * (rawSize + capacity));
+    Strip parts[StripCount] = {0};
+    Strip *strips = parts;
+    if (scratch) {
+        dispatch_apply(StripCount, DISPATCH_APPLY_AUTO, ^(size_t i) {
+            size_t y = height * i / StripCount;
+            size_t end = height * (i + 1) / StripCount;
+            uint8_t *raw = scratch + i * (rawSize + capacity);
+            strips[i].bytes = raw + rawSize;
+            CompressRows(&strips[i], raw, capacity, pixels + y * stride, stride, width, end - y, i + 1 == StripCount, bgra);
+        });
+    }
+    @try { return Assemble(parts, (uint32_t)width, (uint32_t)height); }
+    @finally { free(scratch); }
+}
+
+// Rust owns the tightly packed RGBA input until this synchronous call returns.
+CFDataRef BNKScenePNG(const uint8_t *pixels, size_t width, size_t height) {
+    if (!width || width > 8192 || height < 64 || height > 8192 ||
+        width * height < 262144 || width * height > 4000000) return NULL;
+    @try {
+        return (__bridge_retained CFDataRef)EncodeRows(pixels,width,height,width*4,NO);
+    } @catch (NSException *exception) {
+        return NULL;
+    }
+}
+
 NSData *BNKSnapshotPNG(CGImageRef image) {
     if (!image) return nil;
     size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
@@ -103,23 +134,7 @@ NSData *BNKSnapshotPNG(CGImageRef image) {
         return nil;
     }
     const uint8_t *pixels = CFDataGetBytePtr(source);
-    size_t rawSize = (1 + 3 * width) * ((height + StripCount - 1) / StripCount);
-    uInt capacity = (uInt)compressBound(rawSize) + 16; // Space for a sync flush
-    // Use a single allocation so worker heaps don't retain whole strips.
-    uint8_t *scratch = malloc(StripCount * (rawSize + capacity));
-    Strip parts[StripCount] = {0};
-    Strip *strips = parts;
-    if (scratch) {
-        dispatch_apply(StripCount, DISPATCH_APPLY_AUTO, ^(size_t i) {
-            size_t y = height * i / StripCount;
-            size_t end = height * (i + 1) / StripCount;
-            uint8_t *raw = scratch + i * (rawSize + capacity);
-            strips[i].bytes = raw + rawSize;
-            CompressRows(&strips[i], raw, capacity, pixels + y * stride, stride, width, end - y, i + 1 == StripCount);
-        });
-    }
+    NSData *png = EncodeRows(pixels,width,height,stride,YES);
     CFRelease(source);
-    NSData *png = Assemble(parts, (uint32_t)width, (uint32_t)height);
-    free(scratch);
     return png;
 }

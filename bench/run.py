@@ -15,6 +15,11 @@ import subprocess as sp
 import tempfile
 import threading
 import time
+import zipfile
+
+import layout
+import scene
+from scene import PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -25,15 +30,8 @@ WORK = ROOT/'build/bench'
 WORK.mkdir(exist_ok=True)
 CHROME = Path(os.getenv('CHROME') or sorted(CACHE.glob('ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell'))[-1])
 ELECTRON = Path(os.getenv('ELECTRON') or WORK/'Electron.app/Contents/MacOS/Electron')
-if not ELECTRON.exists():
-    archive = sorted(CACHE.glob('electron/*/electron-*-darwin-arm64.zip'))[-1]
-    sp.run(['ditto','-x','-k',archive,WORK],check=True)
 TRIALS = 3
 CAPTURES = 8
-PAGE = '''<!doctype html><meta charset=utf-8><title>Dashboard</title>
-<style>body{background:#16263a;color:white;font:18px system-ui}main{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
-article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac,#25536b)}</style>
-<h1>Runtime metrics</h1><main>''' + ''.join(f'<article>Sample {i}<br>{i*31%100}%</article>' for i in range(60)) + '</main>'
 
 
 def output(*cmd):
@@ -108,9 +106,18 @@ class Native(Lines):
         return self.request('{"name":"preview_capture"}')['screenshot']['data']
 
 
+class Scene(Native):
+    # Same HTML bytes as loopback, loaded from a trusted local root.
+    def __init__(self, url, profile, scale):
+        Lines.__init__(self, [KIT, 'session'])
+        result = self.request(json.dumps(dict(name='preview_open', arguments=dict(
+            backend='scene', clock='manual', root=profile, url=url, width=800, height=450))))
+        assert result.get('backend') == 'scene', result
+
+
 class Electron(Lines):
     def __init__(self,url,profile,scale):
-        super().__init__([ELECTRON,'--force-device-scale-factor='+str(scale),str(ROOT/'bench/electron.cjs')],
+        super().__init__([ELECTRON,'--mute-audio','--force-device-scale-factor='+str(scale),str(ROOT/'bench/electron.cjs')],
             env=dict(os.environ,BNK_BENCH_PROFILE=profile,BNK_BENCH_URL=url,BNK_BENCH_SCALE=str(scale)))
 
     def navigate(self, url):
@@ -131,7 +138,7 @@ class Chrome:
         def pipes():
             os.dup2(read_in,3,inheritable=True)
             os.dup2(write_out,4,inheritable=True)
-        self.proc = sp.Popen([CHROME,'--remote-debugging-pipe','--user-data-dir='+profile,'--no-first-run','about:blank'],
+        self.proc = sp.Popen([CHROME,'--mute-audio','--remote-debugging-pipe','--user-data-dir='+profile,'--no-first-run','about:blank'],
             close_fds=False,preexec_fn=pipes,stderr=sp.DEVNULL)
         os.close(read_in)
         os.close(write_out)
@@ -189,18 +196,19 @@ def rgba_digest(png):
     return hashlib.sha256(pixels).hexdigest()
 
 
-def prepared_runs(url, scale, records):
+def prepared_runs(url, scale, records, public):
     # Start each engine separately from the cold trials. The dashboard URL
     # reaches the driver only after one blank-page capture has returned.
-    drivers = {driver.__name__:driver for driver in (Native,Chrome,Electron)}
+    drivers = {driver.__name__:driver for driver in (Native,Chrome,Electron,Scene)}
     for row in records:
         driver = drivers[row['engine']]
         with tempfile.TemporaryDirectory() as profile:
             launch = time.perf_counter_ns()
-            with contextlib.closing(driver('about:blank',profile,scale)) as browser:
+            blank_url = 'kit://app/blank.html' if driver is Scene else 'about:blank'
+            with contextlib.closing(driver(blank_url,public if driver is Scene else profile,scale)) as browser:
                 blank = browser.capture()
                 start = time.perf_counter_ns()
-                browser.navigate(url)
+                browser.navigate('kit://app/index.html' if driver is Scene else url)
                 png = browser.capture()
                 end = time.perf_counter_ns()
                 first = base64.b64decode(png)
@@ -213,16 +221,40 @@ def prepared_runs(url, scale, records):
                 print(driver.__name__, 'prepared', row['prepared']['navigation_to_png_ms'], flush=True)
 
 
-def browsers(url):
+def zero_raster(public):
+    samples = []
+    for _ in range(TRIALS):
+        start = time.perf_counter_ns()
+        with contextlib.closing(Scene('kit://app/index.html', public, 2)) as browser:
+            frame = browser.request('{"name":"scene_query","arguments":{"selector":"article"}}')
+            query_ms = elapsed(start)
+            assert len(frame['nodes']) == 60 and not frame['rasterized']
+            one = footprint(browser.proc.pid)
+            for i in range(4):
+                args = dict(backend='scene', clock='manual', width=800, height=450,
+                            root=public, tabId=str(i), url='kit://app/index.html')
+                browser.proc.stdin.write((json.dumps(dict(v=2,id=i,name='preview_open',arguments=args))+'\n').encode())
+            browser.proc.stdin.flush()
+            replies = [json.loads(browser.proc.stdout.readline()) for _ in range(4)]
+            assert sorted(r['id'] for r in replies)==list(range(4))
+            for r in replies:
+                assert r['result']['backend']=='scene' and r['result']['tabId']==str(r['id'])
+            five = footprint(browser.proc.pid)
+            samples.append(dict(launch_to_query_ms=query_ms, one_tab=one, five_tabs=five))
+    return samples
+
+
+def browsers(url, public):
     scale = None
     records = []
-    for trial in range(TRIALS):
-        order = [Native,Chrome,Electron]
+    order = [Native,Chrome,Electron,Scene]
+    for trial in range(len(order)):
         for driver in order[trial:]+order[:trial]:
             with tempfile.TemporaryDirectory() as profile:
                 before = process_table()
                 start = time.perf_counter_ns()
-                with contextlib.closing(driver(url,profile,scale)) as browser:
+                source = 'kit://app/index.html' if driver is Scene else url
+                with contextlib.closing(driver(source,public if driver is Scene else profile,scale)) as browser:
                     png = browser.capture()
                     cold = elapsed(start)
                     first = base64.b64decode(png)
@@ -237,7 +269,11 @@ def browsers(url):
                         warm.append(elapsed(start))
                         assert len(png)>10000
                     time.sleep(.25)
-                    ram = group(browser.proc.pid,before,driver is Native)
+                    if driver is Scene:
+                        usage = footprint(browser.proc.pid)
+                        ram = dict(processes=[dict(process='bnk', **usage)], bytes=usage['phys_footprint'])
+                    else:
+                        ram = group(browser.proc.pid,before,driver is Native)
                     first_hash = rgba_digest(first)
                     last_hash = rgba_digest(base64.b64decode(png))
                     assert first_hash == last_hash, (driver, 'Static page pixels changed')
@@ -245,7 +281,7 @@ def browsers(url):
                         pixels=[width,height],png_bytes=len(first),rgba_sha256=first_hash,
                         memory=ram,version=getattr(browser,'version',None)))
                     print(driver.__name__,cold,statistics.median(warm),ram['bytes'],flush=True)
-    prepared_runs(url,scale,records)
+    prepared_runs(url,scale,records,public)
     return records
 
 
@@ -377,19 +413,27 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+@contextlib.contextmanager
+def serve(public):
+    handler = functools.partial(Quiet,directory=public)
+    with http.server.ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/'
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def web_runs():
     with tempfile.TemporaryDirectory() as public:
         (Path(public)/'index.html').write_text(PAGE)
+        (Path(public)/'blank.html').write_text('<!doctype html><body></body>')
         (Path(public)/'agent.html').write_text(AGENT_PAGE)
-        handler = functools.partial(Quiet,directory=public)
-        with http.server.ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
-            threading.Thread(target=server.serve_forever,daemon=True).start()
-            try:
-                url = f'http://127.0.0.1:{server.server_port}/'
-                web = browsers(url)
-                return web,agent_runs(url,web[0]['pixels'][0]/800)
-            finally:
-                server.shutdown()
+        with serve(public) as url:
+            web = browsers(url, str(Path(public).resolve()))
+            return web,agent_runs(url,web[0]['pixels'][0]/800)
 
 
 def video_ssim(dest, video, *, match_matrix):
@@ -402,8 +446,8 @@ def video_ssim(dest, video, *, match_matrix):
     return float(re.search(r'SSIM .* All:([0-9.]+)',result.stderr).group(1))
 
 
-def media_runs():
-    video = WORK/'source.mp4'
+def media_runs(work):
+    video = work/'source.mp4'
     ff = [FF,'-hide_banner','-v','error','-nostdin']
     sp.run(ff+['-y','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=12','-c:v','libx264','-threads','4',
                '-preset','fast','-g','60','-pix_fmt','yuv420p',video],check=True)
@@ -412,13 +456,13 @@ def media_runs():
         transcode = job in ('h264','hevc')
         for trial in range(TRIALS):
             for engine in (['Native','FFmpeg'] if trial%2==0 else ['FFmpeg','Native']):
-                dest = WORK/('output.mp4' if transcode else 'output.png')
+                dest = work/('output.mp4' if transcode else 'output.png')
                 dest.unlink(missing_ok=True)
                 args = dict(path=str(video),output=str(dest))
                 if transcode:
                     args.update(codec=job,bitrate=6000000)
                     baseline = ['-hwaccel','videotoolbox','-i',video,'-an','-c:v',job+'_videotoolbox',
-                                '-allow_sw','0','-b:v','6000000',dest]
+                                '-prio_speed','1','-allow_sw','0','-b:v','6000000',dest]
                 elif job == 'frame':
                     args.update(seconds=[6.5])
                     baseline = ['-ss','6.5','-i',video,'-frames:v','1',dest]
@@ -473,7 +517,7 @@ def file_info(binary, bundle=None):
 def summary(web,media,agents):
     med = statistics.median
     result = {}
-    for engine in ('Native','Chrome','Electron'):
+    for engine in ('Native','Chrome','Electron','Scene'):
         rows = [r for r in web if r['engine']==engine]
         result[engine] = dict(cold_ms=med(r['cold_ms'] for r in rows),
             prepared={key:med(r['prepared'][key] for r in rows)
@@ -498,8 +542,22 @@ def summary(web,media,agents):
 
 
 def main():
+    if not ELECTRON.exists():
+        archive = sorted(CACHE.glob('electron/*/electron-*-darwin-arm64.zip'))[-1]
+        sp.run(['ditto','-x','-k',archive,WORK],check=True)
     web,agents = web_runs()
-    fixture,media = media_runs()
+    geometry = layout.run(Chrome)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        (root/'index.html').write_text(PAGE)
+        headless = zero_raster(str(root))
+        call = scene.binding()
+        local = scene.dashboard(call, root)
+        with tempfile.TemporaryDirectory(dir=os.getenv('BNK_RENDER_DIR')) as scratch:
+            work = Path(scratch).resolve()
+            local['media'] = [scene.encode(call, root, work/(codec+'.mp4'), codec)
+                              for codec in ('h264','hevc')]
+            fixture,media = media_runs(work)
     result = dict(python=output('python3','--version'),system_drawing='BNK_SYSTEM_DRAWING' in os.environ,
         hardware=output('sysctl','-n','machdep.cpu.brand_string'),system=output('sw_vers','-productVersion'),
         build=output('sw_vers','-buildVersion'),sdk=output('xcrun','--show-sdk-version'),
@@ -509,11 +567,25 @@ def main():
         files=dict(bnk=file_info(KIT),dylib=file_info(Path('build/libbnk.dylib')),chrome=file_info(CHROME,CHROME.parent),
                    electron=file_info(ELECTRON,ELECTRON.parents[2]),ffmpeg=file_info(FF)),
         summary=summary(web,media,agents),web=web,media=media,agents=agents,
+        layout_max_css_px=geometry, zero_raster=headless, scene=local,
         agent_sha256=hashlib.sha256(AGENT_PAGE.encode()).hexdigest())
+    result['summary']['Scene'].update(
+        launch_to_query_ms=statistics.median(r['launch_to_query_ms'] for r in headless),
+        one_tab_no_raster_bytes=statistics.median(r['one_tab']['phys_footprint'] for r in headless),
+        five_tabs_no_raster_bytes=statistics.median(r['five_tabs']['phys_footprint'] for r in headless),
+        fresh_png_ms=local['fresh_median_ms'], fork_edit_query_diff_ms=local['fork_median_ms'])
+    result['renderer'] = os.getenv('BNK_SCENE_RENDERER','default')
+    for sdk_zip in (ROOT/'dist').glob('BloodNativeKit*-macos-arm64.zip'):
+        with zipfile.ZipFile(sdk_zip) as archive:
+            if all(hashlib.sha256(archive.read('BloodNativeKit/'+member)).hexdigest()==result['files'][key]['sha256']
+                   for key,member in [('bnk','bin/bnk'),('dylib','lib/libbnk.dylib')]):
+                result['files']['sdk_zip'] = file_info(sdk_zip)
+                break
     path = Path('bench/receipts.json')
     data = json.dumps(result,indent=2,sort_keys=True)+'\n'
     assert str(Path.home()) not in data
     path.write_text(data)
+    Path('bench/scene-receipts.json').write_text(json.dumps(local,indent=2)+'\n')
     print(json.dumps(result['summary'],indent=2))
 
 

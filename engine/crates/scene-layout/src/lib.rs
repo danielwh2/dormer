@@ -1,11 +1,17 @@
 pub mod css;
 pub mod dom;
 pub mod text;
+mod transition;
+mod values;
+pub use transition::TransitionState;
 
-use css::{resolve_style, ComputedStyle, DisplayMode, GridTrack, LengthVal, PositionMode, Stylesheet, TrackVal};
+use css::{
+    resolve_style, ComputedStyle, DisplayMode, GridTrack, LengthVal, PositionMode, Stylesheet,
+    TrackVal,
+};
 use dom::{DomArena, NodeId, NodeKind};
 use scene_ir::{
-    compute_occlusion, contrast_over_colors, ClockMode, DisplayItem, DisplayList, Rect, Rgba,
+    compute_occlusion, contrast_over_samples, ClockMode, DisplayItem, DisplayList, Rect, Rgba,
     SceneFrame, SceneNode, TextMetrics, Viewport,
 };
 use std::collections::BTreeMap;
@@ -35,18 +41,14 @@ struct MeasureCtx {
 }
 
 pub fn build_scene(input: LayoutInput<'_>) -> SceneFrame {
-    let mut sheets: Vec<Stylesheet> = Vec::new();
-    let mut order = 0usize;
-    for (name, css_text) in input.dom.stylesheets() {
-        let s = css::parse_stylesheet(&name, &css_text, order);
-        order += s.rules.len();
-        sheets.push(s);
-    }
-    for (name, css_text) in input.extra_css {
-        let s = css::parse_stylesheet(name, css_text, order);
-        order += s.rules.len();
-        sheets.push(s);
-    }
+    build_scene_with_transitions(input, &mut TransitionState::default())
+}
+
+pub fn build_scene_with_transitions(
+    input: LayoutInput<'_>,
+    transitions: &mut TransitionState,
+) -> SceneFrame {
+    let sheets = [css::document_stylesheet(input.dom, input.extra_css)];
 
     let vw = input.viewport.width;
     let vh = input.viewport.height;
@@ -54,6 +56,17 @@ pub fn build_scene(input: LayoutInput<'_>) -> SceneFrame {
     let mut styles: BTreeMap<NodeId, ComputedStyle> = BTreeMap::new();
     let base = ComputedStyle::default();
     compute_styles_rec(input.dom, root_id, &sheets, &base, vw, vh, &mut styles);
+    transitions.sample(&mut styles, input.clock_ms);
+    let mut text = text::TextMeasurer::new(&input.dom.fonts);
+    for style in styles.values_mut() {
+        style.line_height = match style.height_rule {
+            css::LineHeight::Normal => {
+                text.normal_height(&style.font_family, style.font_size, style.font_weight)
+            }
+            css::LineHeight::Factor(n) => (n * style.font_size).max(1.0),
+            css::LineHeight::Fixed => style.line_height,
+        };
+    }
 
     let mut taffy: TaffyTree<MeasureCtx> = TaffyTree::new();
     let mut dom_to_taffy: BTreeMap<NodeId, taffy::NodeId> = BTreeMap::new();
@@ -61,59 +74,166 @@ pub fn build_scene(input: LayoutInput<'_>) -> SceneFrame {
     let body_id = input.dom.find_first_tag("body").unwrap_or(root_id);
     let root_style = styles.get(&body_id).cloned().unwrap_or_default();
     let page_bg = {
-        let html_bg = styles.get(&root_id).map(|s| s.background_color).unwrap_or(Rgba::TRANSPARENT);
-        if root_style.background_color.a > 0 {
+        let html_bg = styles
+            .get(&root_id)
+            .map(|s| s.background_color)
+            .unwrap_or(Rgba::TRANSPARENT);
+        if root_style.background_color.a == 255
+            && root_style.opacity == 1.0
+            && root_style.background_gradient.is_none()
+        {
             root_style.background_color
-        } else if html_bg.a > 0 {
-            html_bg
         } else {
-            Rgba::WHITE
+            html_bg.over(Rgba::WHITE)
         }
     };
 
-    let taffy_root = build_taffy_node(input.dom, body_id, &styles, &mut taffy, &mut dom_to_taffy, true, vw, vh);
-    let avail = Size { width: AvailableSpace::Definite(vw), height: AvailableSpace::Definite(vh) };
-    taffy.compute_layout_with_measure(taffy_root, avail, |inputs, _nid, ctx, style| {
-      taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| {
-        let Some(m) = ctx else { return Size::ZERO };
-        if m.is_input {
-            return Size { width: known.width.unwrap_or(140.0), height: known.height.unwrap_or(26.0) };
+    let taffy_root = build_taffy_node(
+        input.dom,
+        body_id,
+        &styles,
+        &mut taffy,
+        &mut dom_to_taffy,
+        vw,
+        vh,
+    );
+    // Body participates in normal block margin collapse inside the initial containing block.
+    let canvas = taffy
+        .new_with_children(
+            Style {
+                display: Display::Block,
+                ..Style::default()
+            },
+            &[taffy_root],
+        )
+        .expect("document block");
+    let avail = Size {
+        width: AvailableSpace::Definite(vw),
+        height: AvailableSpace::Definite(vh),
+    };
+    let mut measure = |taffy: &mut TaffyTree<MeasureCtx>| {
+        taffy
+            .compute_layout_with_measure(canvas, avail, |inputs, _nid, ctx, style| {
+                taffy::compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.0,
+                    |known, available| {
+                        let Some(m) = ctx else { return Size::ZERO };
+                        if m.is_input {
+                            return Size {
+                                width: known.width.unwrap_or(140.0),
+                                height: known.height.unwrap_or(26.0),
+                            };
+                        }
+                        // Taffy folds a known border-box width, minus padding and border,
+                        // into available.width. A zero limit puts each word on its own
+                        // line, so min-content is the longest word.
+                        let max_w = match available.width {
+                            AvailableSpace::Definite(w) => Some(w),
+                            AvailableSpace::MinContent => Some(0.0),
+                            AvailableSpace::MaxContent => None,
+                        };
+                        let wrapped = text.wrap_text(
+                            &m.text,
+                            max_w,
+                            &m.font_family,
+                            m.font_size,
+                            m.font_weight,
+                            m.line_height,
+                        );
+                        Size {
+                            width: known.width.unwrap_or(wrapped.max_line_width.ceil()),
+                            height: known.height.unwrap_or(wrapped.total_height.ceil()),
+                        }
+                    },
+                )
+            })
+            .expect("valid taffy root")
+    };
+    measure(&mut taffy);
+    // For a non-replaced box with visible overflow, a preferred aspect ratio
+    // cannot shrink the automatic minimum height below its content. Taffy
+    // treats the transferred height as definite. Keep it as a floor instead.
+    let mut remeasure = false;
+    for (&id, style) in &styles {
+        if style.aspect_ratio.is_none()
+            || style.height != LengthVal::Auto
+            || style.min_height != LengthVal::Auto
+            || style.overflow_hidden
+            || input.dom.nodes[id].children.is_empty()
+        {
+            continue;
         }
-        let max_w = known.width.or(match available.width {
-            AvailableSpace::Definite(w) => Some(w),
-            _ => None,
-        });
-        let wrapped = text::wrap_text(&m.text, max_w, &m.font_family, m.font_size, m.font_weight, m.line_height);
-        Size {
-            width: known.width.unwrap_or(wrapped.max_line_width.ceil()),
-            height: known.height.unwrap_or(wrapped.total_height.ceil()),
-        }
-      })
-    }).expect("valid taffy root");
+        let Some(&tid) = dom_to_taffy.get(&id) else {
+            continue;
+        };
+        let layout = taffy.layout(tid).expect("measured aspect ratio");
+        let height = if style.border_box {
+            layout.size.height
+        } else {
+            layout.content_box_height()
+        };
+        let mut intrinsic = taffy.style(tid).expect("aspect ratio style").clone();
+        intrinsic.aspect_ratio = None;
+        intrinsic.min_size.height = LengthPercentageAuto::length(height.max(0.0));
+        taffy.set_style(tid, intrinsic).expect("adjust auto height");
+        remeasure = true;
+    }
+    if remeasure {
+        measure(&mut taffy);
+    }
+    if resolve_inline_insets(input.dom, &styles, &mut taffy, &dom_to_taffy) {
+        measure(&mut taffy);
+    }
 
     let mut nodes: Vec<SceneNode> = Vec::new();
     let mut display_items: Vec<DisplayItem> = Vec::new();
-    let vp_clip = Rect { x: 0.0, y: 0.0, w: vw, h: vh };
-    let mut paint_order = 0usize;
-    let mut pending_z: Vec<(i32, usize, NodeId, isize, Rect, Rect, Vec<Rgba>, f32)> = Vec::new();
-
+    let vp_clip = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: vw,
+        h: vh,
+    };
+    let mut mark_count = 0;
+    let flow = Rect {
+        x: -input.scroll_x,
+        y: -input.scroll_y,
+        w: vw,
+        h: vh,
+    };
+    let basis = PositionBasis {
+        flow,
+        absolute: flow,
+        fixed: vp_clip,
+    };
     collect_scene_nodes(
-        input.dom, body_id, -1, -input.scroll_x, -input.scroll_y, vp_clip, vec![page_bg], 1.0,
-        &styles, &taffy, &dom_to_taffy, &mut nodes, &mut display_items, &mut paint_order, &mut pending_z,
+        input.dom,
+        body_id,
+        -1,
+        basis,
+        vp_clip,
+        &[Background {
+            raw: page_bg,
+            visible: page_bg,
+        }],
+        1.0,
+        &styles,
+        &taffy,
+        &dom_to_taffy,
+        &mut nodes,
+        &mut display_items,
+        &mut mark_count,
+        &mut text,
     );
 
-    if !pending_z.is_empty() {
-        pending_z.sort_by_key(|item| (item.0, item.1));
-        for (_z, _seq, dom_id, parent_idx, origin, clip, bg_stops, alpha) in pending_z {
-            paint_positioned_subtree(
-                input.dom, dom_id, parent_idx, origin.x, origin.y, clip, bg_stops, alpha,
-                &styles, &taffy, &dom_to_taffy, &mut nodes, &mut display_items, &mut paint_order,
-            );
-        }
-    }
-
     compute_occlusion(&mut nodes);
-    let content_hash = SceneFrame::compute_hash(&nodes, input.viewport);
+    let display_list = DisplayList {
+        viewport: input.viewport,
+        background: page_bg,
+        items: display_items,
+    };
+    let content_hash = SceneFrame::compute_hash(&nodes, &display_list);
 
     SceneFrame {
         scene_id: input.scene_id.to_string(),
@@ -125,8 +245,8 @@ pub fn build_scene(input: LayoutInput<'_>) -> SceneFrame {
         content_hash,
         rasterized: false,
         capability: "scene".to_string(),
-        nodes,
-        display_list: DisplayList { viewport: input.viewport, background: page_bg, items: display_items },
+        nodes: nodes.into(),
+        display_list: display_list.into(),
     }
 }
 
@@ -147,6 +267,64 @@ fn compute_styles_rec(
             compute_styles_rec(dom, c, sheets, &style, vw, vh, out);
         }
     }
+}
+
+// Inline wrappers have synthetic sizes in Taffy. Relative percentage insets
+// resolve against the enclosing block instead. A second placement pass keeps
+// hoisted descendants' static positions in sync without changing flow sizes.
+fn resolve_inline_insets(
+    dom: &DomArena,
+    styles: &BTreeMap<NodeId, ComputedStyle>,
+    taffy: &mut TaffyTree<MeasureCtx>,
+    ids: &BTreeMap<NodeId, taffy::NodeId>,
+) -> bool {
+    let mut changed = false;
+    for (&id, s) in styles {
+        if s.position != PositionMode::Relative
+            || ![s.top, s.left, s.right, s.bottom]
+                .iter()
+                .any(|v| matches!(v, LengthVal::Percent(_)))
+        {
+            continue;
+        }
+        let (Some(&child), Some(parent)) = (ids.get(&id), dom.nodes[id].parent) else {
+            continue;
+        };
+        let mut block = parent;
+        while styles
+            .get(&block)
+            .is_some_and(|style| style.display == DisplayMode::Inline)
+        {
+            let Some(next) = dom.nodes[block].parent else {
+                break;
+            };
+            block = next;
+        }
+        if block == parent {
+            continue;
+        }
+        let Some(&block_id) = ids.get(&block) else {
+            continue;
+        };
+        let size = taffy
+            .layout(block_id)
+            .expect("measured block")
+            .content_box_size();
+        let mut style = taffy.style(child).expect("inline descendant").clone();
+        for (val, inset, axis) in [
+            (s.top, &mut style.inset.top, size.height),
+            (s.bottom, &mut style.inset.bottom, size.height),
+            (s.left, &mut style.inset.left, size.width),
+            (s.right, &mut style.inset.right, size.width),
+        ] {
+            if let LengthVal::Percent(p) = val {
+                *inset = LengthPercentageAuto::length(axis * p);
+            }
+        }
+        taffy.set_style(child, style).expect("update inline insets");
+        changed = true;
+    }
+    changed
 }
 
 fn to_dimension(l: LengthVal, vw: f32, vh: f32) -> Dimension {
@@ -174,82 +352,98 @@ fn to_track(t: &GridTrack) -> GridTemplateComponent<String> {
         TrackVal::Px(p) => length(p),
         TrackVal::Percent(p) => percent(p),
         TrackVal::Fr(f) => fr(f),
+        TrackVal::ZeroMinFr(f) => minmax(length(0.0), fr(f)),
         TrackVal::Auto => auto(),
     };
     GridTemplateComponent::Single(sizing)
 }
 
-fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32, is_root: bool) -> Style {
-    let mut ts = Style::default();
-    ts.display = match s.display {
-        DisplayMode::None => Display::None,
-        DisplayMode::Flex => Display::Flex,
-        DisplayMode::Grid => Display::Grid,
-        _ => Display::Block,
+fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32) -> Style {
+    let mut ts = Style {
+        display: match s.display {
+            DisplayMode::None => Display::None,
+            DisplayMode::Flex => Display::Flex,
+            DisplayMode::Grid => Display::Grid,
+            _ => Display::Block,
+        },
+        position: match s.position {
+            PositionMode::Static => Position::Static,
+            PositionMode::Relative => Position::Relative,
+            PositionMode::Absolute => Position::Absolute,
+            PositionMode::Fixed => Position::Fixed,
+            PositionMode::Sticky => Position::Sticky,
+        },
+        box_sizing: if s.border_box {
+            BoxSizing::BorderBox
+        } else {
+            BoxSizing::ContentBox
+        },
+        size: Size {
+            width: if s.display == DisplayMode::InlineBlock && s.width == LengthVal::Auto {
+                Dimension::fit_content()
+            } else {
+                to_dimension(s.width, vw, vh)
+            },
+            height: to_dimension(s.height, vw, vh),
+        },
+        min_size: Size {
+            width: to_lp_auto(s.min_width, vw, vh),
+            height: to_lp_auto(s.min_height, vw, vh),
+        },
+        max_size: Size {
+            width: to_lp_auto(s.max_width, vw, vh),
+            height: to_lp_auto(s.max_height, vw, vh),
+        },
+        inset: taffy::Rect {
+            top: to_lp_auto(s.top, vw, vh),
+            right: to_lp_auto(s.right, vw, vh),
+            bottom: to_lp_auto(s.bottom, vw, vh),
+            left: to_lp_auto(s.left, vw, vh),
+        },
+        margin: taffy::Rect {
+            top: to_lp_auto(s.margin[0], vw, vh),
+            right: to_lp_auto(s.margin[1], vw, vh),
+            bottom: to_lp_auto(s.margin[2], vw, vh),
+            left: to_lp_auto(s.margin[3], vw, vh),
+        },
+        padding: taffy::Rect {
+            top: LengthPercentage::length(s.padding[0]),
+            right: LengthPercentage::length(s.padding[1]),
+            bottom: LengthPercentage::length(s.padding[2]),
+            left: LengthPercentage::length(s.padding[3]),
+        },
+        border: taffy::Rect {
+            top: LengthPercentage::length(s.border_width[0]),
+            right: LengthPercentage::length(s.border_width[1]),
+            bottom: LengthPercentage::length(s.border_width[2]),
+            left: LengthPercentage::length(s.border_width[3]),
+        },
+        gap: Size {
+            width: LengthPercentage::length(s.gap_col),
+            height: LengthPercentage::length(s.gap_row),
+        },
+        flex_direction: match s.flex_direction.as_str() {
+            "column" => FlexDirection::Column,
+            "row-reverse" => FlexDirection::RowReverse,
+            "column-reverse" => FlexDirection::ColumnReverse,
+            _ => FlexDirection::Row,
+        },
+        flex_wrap: match s.flex_wrap.as_str() {
+            "wrap" => FlexWrap::Wrap,
+            "wrap-reverse" => FlexWrap::WrapReverse,
+            _ => FlexWrap::NoWrap,
+        },
+        aspect_ratio: s.aspect_ratio,
+        align_content: s.align_content,
+        justify_content: s.justify_content,
+        justify_items: s.justify_items,
+        justify_self: s.justify_self,
+        align_items: s.align_items,
+        align_self: s.align_self,
+        flex_grow: s.flex_grow,
+        flex_shrink: s.flex_shrink,
+        ..Style::default()
     };
-    ts.position = match s.position {
-        PositionMode::Absolute | PositionMode::Fixed => Position::Absolute,
-        _ => Position::Relative,
-    };
-    ts.box_sizing = BoxSizing::BorderBox;
-    ts.size = Size {
-        width: if is_root && matches!(s.width, LengthVal::Auto) { Dimension::percent(1.0) } else { to_dimension(s.width, vw, vh) },
-        height: to_dimension(s.height, vw, vh),
-    };
-    ts.min_size = Size { width: to_lp_auto(s.min_width, vw, vh), height: to_lp_auto(s.min_height, vw, vh) };
-    ts.max_size = Size { width: to_lp_auto(s.max_width, vw, vh), height: to_lp_auto(s.max_height, vw, vh) };
-    ts.inset = taffy::Rect {
-        top: to_lp_auto(s.top, vw, vh),
-        right: to_lp_auto(s.right, vw, vh),
-        bottom: to_lp_auto(s.bottom, vw, vh),
-        left: to_lp_auto(s.left, vw, vh),
-    };
-    ts.margin = taffy::Rect {
-        top: to_lp_auto(s.margin[0], vw, vh),
-        right: to_lp_auto(s.margin[1], vw, vh),
-        bottom: to_lp_auto(s.margin[2], vw, vh),
-        left: to_lp_auto(s.margin[3], vw, vh),
-    };
-    ts.padding = taffy::Rect {
-        top: LengthPercentage::length(s.padding[0]),
-        right: LengthPercentage::length(s.padding[1]),
-        bottom: LengthPercentage::length(s.padding[2]),
-        left: LengthPercentage::length(s.padding[3]),
-    };
-    ts.border = taffy::Rect {
-        top: LengthPercentage::length(s.border_width[0]),
-        right: LengthPercentage::length(s.border_width[1]),
-        bottom: LengthPercentage::length(s.border_width[2]),
-        left: LengthPercentage::length(s.border_width[3]),
-    };
-    ts.gap = Size { width: LengthPercentage::length(s.gap_col), height: LengthPercentage::length(s.gap_row) };
-    ts.flex_direction = match s.flex_direction.as_str() {
-        "column" => FlexDirection::Column,
-        "row-reverse" => FlexDirection::RowReverse,
-        "column-reverse" => FlexDirection::ColumnReverse,
-        _ => FlexDirection::Row,
-    };
-    ts.flex_wrap = match s.flex_wrap.as_str() {
-        "wrap" => FlexWrap::Wrap,
-        "wrap-reverse" => FlexWrap::WrapReverse,
-        _ => FlexWrap::NoWrap,
-    };
-    ts.justify_content = match s.justify_content.as_str() {
-        "center" => JustifyContent::CENTER,
-        "flex-end" | "end" => JustifyContent::FLEX_END,
-        "space-between" => JustifyContent::SPACE_BETWEEN,
-        "space-around" => JustifyContent::SPACE_AROUND,
-        "space-evenly" => JustifyContent::SPACE_EVENLY,
-        _ => JustifyContent::FLEX_START,
-    };
-    ts.align_items = match s.align_items.as_str() {
-        "center" => AlignItems::CENTER,
-        "flex-start" | "start" => AlignItems::FLEX_START,
-        "flex-end" | "end" => AlignItems::FLEX_END,
-        _ => AlignItems::STRETCH,
-    };
-    ts.flex_grow = s.flex_grow;
-    ts.flex_shrink = s.flex_shrink;
     if !s.grid_cols.is_empty() {
         ts.grid_template_columns = s.grid_cols.iter().map(to_track).collect();
     }
@@ -257,7 +451,10 @@ fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32, is_root: bool) -> Style {
         ts.grid_template_rows = s.grid_rows.iter().map(to_track).collect();
     }
     if s.overflow_hidden {
-        ts.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
+        ts.overflow = taffy::Point {
+            x: Overflow::Hidden,
+            y: Overflow::Hidden,
+        };
     }
     ts
 }
@@ -275,9 +472,10 @@ fn direct_inline_text(dom: &DomArena, id: NodeId) -> String {
 }
 
 fn has_element_children(dom: &DomArena, id: NodeId) -> bool {
-    dom.nodes[id].children.iter().any(|&c| {
-        matches!(&dom.nodes[c].kind, NodeKind::Element { tag, .. } if tag != "br")
-    })
+    dom.nodes[id]
+        .children
+        .iter()
+        .any(|&c| matches!(&dom.nodes[c].kind, NodeKind::Element { tag, .. } if tag != "br"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -287,35 +485,89 @@ fn build_taffy_node(
     styles: &BTreeMap<NodeId, ComputedStyle>,
     taffy: &mut TaffyTree<MeasureCtx>,
     dom_to_taffy: &mut BTreeMap<NodeId, taffy::NodeId>,
-    is_root: bool,
     vw: f32,
     vh: f32,
 ) -> taffy::NodeId {
     let style = styles.get(&id).cloned().unwrap_or_default();
-    let ts = to_taffy_style(&style, vw, vh, is_root);
+    let mut ts = to_taffy_style(&style, vw, vh);
     let tag = dom.tag_name(id).unwrap_or("");
     let is_input = tag == "input" || tag == "select";
+    if tag == "img" {
+        if let Some(image) = dom.attr(id, "src").and_then(|src| dom.images.get(src)) {
+            if image.width > 0 && image.height > 0 {
+                ts.aspect_ratio
+                    .get_or_insert(image.width as f32 / image.height as f32);
+                if style.width == LengthVal::Auto && style.height == LengthVal::Auto {
+                    ts.size.width = Dimension::length(image.width as f32);
+                }
+            }
+        }
+    }
 
     let mut child_nodes = Vec::new();
     if !is_input && has_element_children(dom, id) {
+        // Wrap simple inline runs as units. Mixed block flows retain their own layout.
+        let inline = ts.display == Display::Block
+            && dom.nodes[id]
+                .children
+                .iter()
+                .filter_map(|child| styles.get(child))
+                .all(|s| {
+                    matches!(
+                        s.display,
+                        DisplayMode::Inline | DisplayMode::InlineBlock | DisplayMode::None
+                    )
+                });
+        if inline {
+            ts.display = Display::Flex;
+            ts.flex_wrap = FlexWrap::Wrap;
+            ts.align_items = AlignItems::FLEX_START;
+        }
         for &c in &dom.nodes[id].children {
             match &dom.nodes[c].kind {
                 NodeKind::Element { tag: ctag, .. } if ctag != "br" => {
                     let cs = styles.get(&c).cloned().unwrap_or_default();
-                    if cs.display == DisplayMode::None { continue; }
-                    child_nodes.push(build_taffy_node(dom, c, styles, taffy, dom_to_taffy, false, vw, vh));
+                    if cs.display == DisplayMode::None {
+                        continue;
+                    }
+                    child_nodes.push(build_taffy_node(
+                        dom,
+                        c,
+                        styles,
+                        taffy,
+                        dom_to_taffy,
+                        vw,
+                        vh,
+                    ));
                 }
                 NodeKind::Text(t) if !t.trim().is_empty() => {
-                    let mut ls = Style::default();
-                    ls.display = Display::Block;
-                    let lid = taffy.new_leaf_with_context(ls, MeasureCtx {
-                        text: t.trim().to_string(),
-                        font_family: style.font_family.clone(),
-                        font_size: style.font_size,
-                        font_weight: style.font_weight,
-                        line_height: style.line_height,
-                        is_input: false,
-                    }).expect("taffy text leaf");
+                    let mut ls = Style {
+                        display: Display::Block,
+                        ..Style::default()
+                    };
+                    if inline {
+                        let space = LengthPercentageAuto::length(style.font_size * 0.25);
+                        if t.starts_with(char::is_whitespace) {
+                            ls.margin.left = space;
+                        }
+                        if t.ends_with(char::is_whitespace) {
+                            ls.margin.right = space;
+                        }
+                    }
+                    let lid = taffy
+                        .new_leaf_with_context(
+                            ls,
+                            MeasureCtx {
+                                text: t.trim().to_string(),
+                                font_family: style.font_family.clone(),
+                                font_size: style.font_size,
+                                font_weight: style.font_weight,
+                                line_height: style.line_height,
+                                is_input: false,
+                            },
+                        )
+                        .expect("taffy text leaf");
+                    dom_to_taffy.insert(c, lid);
                     child_nodes.push(lid);
                 }
                 _ => {}
@@ -324,29 +576,45 @@ fn build_taffy_node(
     }
 
     let tid = if is_input {
-        taffy.new_leaf_with_context(ts, MeasureCtx {
-            text: dom.attr(id, "value").or_else(|| dom.attr(id, "placeholder")).unwrap_or("").to_string(),
-            font_family: style.font_family.clone(),
-            font_size: style.font_size,
-            font_weight: style.font_weight,
-            line_height: style.line_height,
-            is_input: true,
-        }).expect("taffy input")
+        taffy
+            .new_leaf_with_context(
+                ts,
+                MeasureCtx {
+                    text: dom
+                        .attr(id, "value")
+                        .or_else(|| dom.attr(id, "placeholder"))
+                        .unwrap_or("")
+                        .to_string(),
+                    font_family: style.font_family.clone(),
+                    font_size: style.font_size,
+                    font_weight: style.font_weight,
+                    line_height: style.line_height,
+                    is_input: true,
+                },
+            )
+            .expect("taffy input")
     } else if !child_nodes.is_empty() {
-        taffy.new_with_children(ts, &child_nodes).expect("taffy container")
+        taffy
+            .new_with_children(ts, &child_nodes)
+            .expect("taffy container")
     } else {
         let text = direct_inline_text(dom, id);
         if text.trim().is_empty() {
             taffy.new_leaf(ts).expect("taffy empty")
         } else {
-            taffy.new_leaf_with_context(ts, MeasureCtx {
-                text,
-                font_family: style.font_family.clone(),
-                font_size: style.font_size,
-                font_weight: style.font_weight,
-                line_height: style.line_height,
-                is_input: false,
-            }).expect("taffy leaf")
+            taffy
+                .new_leaf_with_context(
+                    ts,
+                    MeasureCtx {
+                        text,
+                        font_family: style.font_family.clone(),
+                        font_size: style.font_size,
+                        font_weight: style.font_weight,
+                        line_height: style.line_height,
+                        is_input: false,
+                    },
+                )
+                .expect("taffy leaf")
         }
     };
     dom_to_taffy.insert(id, tid);
@@ -378,25 +646,111 @@ fn element_role(dom: &DomArena, id: NodeId) -> (String, bool, bool) {
             "ul" | "ol" => "list",
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
             _ => "generic",
-        }.to_string()
+        }
+        .to_string()
     };
     let tabindex = dom.attr(id, "tabindex").and_then(|v| v.parse::<i32>().ok());
-    let interactive = matches!(role.as_str(), "button" | "link" | "textbox" | "checkbox" | "radio" | "combobox" | "slider")
-        || dom.attr(id, "onclick").is_some()
+    let interactive = matches!(
+        role.as_str(),
+        "button" | "link" | "textbox" | "checkbox" | "radio" | "combobox" | "slider"
+    ) || dom.attr(id, "onclick").is_some()
         || tabindex.map(|t| t >= 0).unwrap_or(false);
-    (role, interactive, interactive || tabindex.map(|t| t >= 0).unwrap_or(false))
+    (
+        role,
+        interactive,
+        interactive || tabindex.map(|t| t >= 0).unwrap_or(false),
+    )
 }
 
-fn effective_bg_stops(style: &ComputedStyle, inherited: &[Rgba]) -> Vec<Rgba> {
+#[derive(Clone, Copy)]
+struct Background {
+    raw: Rgba,
+    visible: Rgba,
+}
+
+impl Background {
+    fn paint(self, color: Rgba, alpha: f32) -> Self {
+        let raw = color.over(self.raw);
+        // Apply group opacity to the change inside the group, once per ancestor.
+        let channel = |old: u8, new: u8, visible: u8| {
+            (visible as f32 + alpha * (new as f32 - old as f32)).round() as u8
+        };
+        let visible = Rgba {
+            r: channel(self.raw.r, raw.r, self.visible.r),
+            g: channel(self.raw.g, raw.g, self.visible.g),
+            b: channel(self.raw.b, raw.b, self.visible.b),
+            a: 255,
+        };
+        Self { raw, visible }
+    }
+}
+
+fn effective_bg_stops(
+    style: &ComputedStyle,
+    inherited: &[Background],
+    alpha: f32,
+) -> Vec<Background> {
     if let Some(grad) = &style.background_gradient {
-        let base = inherited.first().copied().unwrap_or(Rgba::WHITE);
-        return grad.stops.iter().map(|st| st.color.over(base)).collect();
+        return grad
+            .stops
+            .iter()
+            .flat_map(|st| {
+                inherited
+                    .iter()
+                    .map(move |base| base.paint(st.color, alpha))
+            })
+            .take(64)
+            .collect();
     }
-    if style.background_color.a > 0 {
-        let base = inherited.first().copied().unwrap_or(Rgba::WHITE);
-        return vec![style.background_color.over(base)];
+    inherited
+        .iter()
+        .map(|base| base.paint(style.background_color, alpha))
+        .collect()
+}
+
+// Taffy positions hoisted boxes against their containing block. The DOM parent
+// can be several levels below it and the viewport does not move with scroll.
+#[derive(Clone, Copy)]
+struct PositionBasis {
+    flow: Rect,
+    absolute: Rect,
+    fixed: Rect,
+}
+
+impl PositionBasis {
+    fn place(&self, style: &ComputedStyle, layout: &Layout) -> Rect {
+        let origin = match style.position {
+            PositionMode::Fixed => self.fixed,
+            PositionMode::Absolute => self.absolute,
+            _ => self.flow,
+        };
+        let mut rect = Rect {
+            x: origin.x + layout.location.x,
+            y: origin.y + layout.location.y,
+            w: layout.size.width,
+            h: layout.size.height,
+        };
+        if style.position == PositionMode::Sticky {
+            let offset = |length, axis| match length {
+                LengthVal::Auto => None,
+                LengthVal::Px(p) => Some(p),
+                LengthVal::Percent(p) => Some(p * axis),
+                LengthVal::Vw(p) => Some(p * self.fixed.w / 100.0),
+                LengthVal::Vh(p) => Some(p * self.fixed.h / 100.0),
+            };
+            if let Some(top) = offset(style.top, self.fixed.h) {
+                rect.y = rect.y.max(top).min(self.flow.y + self.flow.h - rect.h);
+            } else if let Some(bottom) = offset(style.bottom, self.fixed.h) {
+                rect.y = rect.y.min(self.fixed.h - bottom - rect.h).max(self.flow.y);
+            }
+            if let Some(left) = offset(style.left, self.fixed.w) {
+                rect.x = rect.x.max(left).min(self.flow.x + self.flow.w - rect.w);
+            } else if let Some(right) = offset(style.right, self.fixed.w) {
+                rect.x = rect.x.min(self.fixed.w - right - rect.w).max(self.flow.x);
+            }
+        }
+        rect
     }
-    inherited.to_vec()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -404,77 +758,204 @@ fn collect_scene_nodes(
     dom: &DomArena,
     id: NodeId,
     parent_scene_idx: isize,
-    ox: f32,
-    oy: f32,
+    basis: PositionBasis,
     clip: Rect,
-    bg_stops: Vec<Rgba>,
+    bg_stops: &[Background],
     alpha: f32,
     styles: &BTreeMap<NodeId, ComputedStyle>,
     taffy: &TaffyTree<MeasureCtx>,
     dom_to_taffy: &BTreeMap<NodeId, taffy::NodeId>,
     nodes: &mut Vec<SceneNode>,
     items: &mut Vec<DisplayItem>,
-    paint_order: &mut usize,
-    pending_z: &mut Vec<(i32, usize, NodeId, isize, Rect, Rect, Vec<Rgba>, f32)>,
+    mark_count: &mut usize,
+    text: &mut text::TextMeasurer,
 ) {
-    let Some(&tid) = dom_to_taffy.get(&id) else { return };
-    let Ok(layout) = taffy.layout(tid) else { return };
-    let style = styles.get(&id).cloned().unwrap_or_default();
+    let Some(&tid) = dom_to_taffy.get(&id) else {
+        return;
+    };
+    let Ok(layout) = taffy.layout(tid) else {
+        return;
+    };
+    let Some(style) = styles.get(&id) else { return };
     if style.display == DisplayMode::None || !style.visibility_visible || style.opacity <= 0.0 {
         return;
     }
-    let rect = Rect { x: ox + layout.location.x, y: oy + layout.location.y, w: layout.size.width, h: layout.size.height };
-    if style.z_index != 0 && parent_scene_idx >= 0 {
-        pending_z.push((style.z_index, pending_z.len(), id, parent_scene_idx, Rect { x: ox, y: oy, w: 0.0, h: 0.0 }, clip, bg_stops, alpha));
-        return;
-    }
+    let rect = basis.place(style, layout);
     let own_alpha = alpha * style.opacity;
-    let eff_bg = effective_bg_stops(&style, &bg_stops);
-    let my_idx = emit_node(dom, id, parent_scene_idx, rect, clip, &style, &eff_bg, own_alpha, nodes, items, paint_order);
-    let child_clip = if style.overflow_hidden { clip.intersection(&rect).unwrap_or(Rect::empty()) } else { clip };
-    if style.overflow_hidden { items.push(DisplayItem::PushClip { rect: child_clip, radius: style.border_radius }); }
-    if style.opacity < 1.0 { items.push(DisplayItem::PushOpacity { alpha: style.opacity }); }
-    for &c in &dom.nodes[id].children {
-        if dom.tag_name(c).is_some() && dom.tag_name(c) != Some("br") {
-            collect_scene_nodes(dom, c, my_idx as isize, rect.x, rect.y, child_clip, eff_bg.clone(), own_alpha, styles, taffy, dom_to_taffy, nodes, items, paint_order, pending_z);
-        }
+    let eff_bg = effective_bg_stops(style, bg_stops, own_alpha);
+    if style.opacity < 1.0 {
+        items.push(DisplayItem::PushOpacity {
+            alpha: style.opacity,
+        });
     }
-    if style.opacity < 1.0 { items.push(DisplayItem::PopOpacity); }
-    if style.overflow_hidden { items.push(DisplayItem::PopClip); }
+    let clips = clips_children(dom, id, style);
+    let my_idx = emit_node(
+        dom,
+        id,
+        parent_scene_idx,
+        rect,
+        taffy.unrounded_layout(tid).content_box_width(),
+        clip,
+        style,
+        &eff_bg,
+        own_alpha,
+        nodes,
+        items,
+        mark_count,
+        text,
+    );
+    let child_clip = if clips {
+        clip.intersection(&rect).unwrap_or(Rect::empty())
+    } else {
+        clip
+    };
+    // ponytail: sibling stacking only. Use full stacking contexts for cross-subtree z-index.
+    let mut children: Vec<_> = dom.nodes[id]
+        .children
+        .iter()
+        .copied()
+        .filter(|c| dom_to_taffy.contains_key(c))
+        .collect();
+    children.sort_by_key(|c| {
+        styles.get(c).map_or((0, false), |s| {
+            (s.z_index, s.position != PositionMode::Static)
+        })
+    });
+    let absolute = if style.position != PositionMode::Static {
+        rect
+    } else {
+        basis.absolute
+    };
+    let child_basis = PositionBasis {
+        flow: rect,
+        absolute,
+        fixed: basis.fixed,
+    };
+    for c in children {
+        if let NodeKind::Text(run) = &dom.nodes[c].kind {
+            let leaf = dom_to_taffy[&c];
+            let layout = taffy.layout(leaf).expect("measured text leaf");
+            let bounds = Rect {
+                x: rect.x + layout.location.x,
+                y: rect.y + layout.location.y,
+                // Wrap at the width layout measured, not the pixel-rounded box.
+                w: taffy.unrounded_layout(leaf).size.width.max(1.0),
+                h: layout.size.height,
+            };
+            let wrapped = paint_text(my_idx, run.trim(), bounds, style, items, text);
+            // Mixed runs report the last run's lines and any run's clipping.
+            let right = rect.x + rect.w - style.padding[1] - style.border_width[1];
+            let bottom = rect.y + rect.h - style.padding[2] - style.border_width[2];
+            let overflows = bounds.x + wrapped.max_line_width > right + 0.5
+                || bounds.y + wrapped.total_height > bottom + 0.5;
+            let clipped = nodes[my_idx].text.as_ref().is_some_and(|t| t.clipped)
+                || (style.overflow_hidden && overflows);
+            nodes[my_idx].text = Some(text_metrics(&wrapped, clipped, style));
+            continue;
+        }
+        collect_scene_nodes(
+            dom,
+            c,
+            my_idx as isize,
+            child_basis,
+            child_clip,
+            &eff_bg,
+            own_alpha,
+            styles,
+            taffy,
+            dom_to_taffy,
+            nodes,
+            items,
+            mark_count,
+            text,
+        );
+    }
+    if clips {
+        items.push(DisplayItem::PopClip);
+    }
+    if style.opacity < 1.0 {
+        items.push(DisplayItem::PopOpacity);
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_positioned_subtree(
-    dom: &DomArena,
-    id: NodeId,
-    parent_scene_idx: isize,
-    ox: f32,
-    oy: f32,
-    clip: Rect,
-    bg_stops: Vec<Rgba>,
-    alpha: f32,
-    styles: &BTreeMap<NodeId, ComputedStyle>,
-    taffy: &TaffyTree<MeasureCtx>,
-    dom_to_taffy: &BTreeMap<NodeId, taffy::NodeId>,
-    nodes: &mut Vec<SceneNode>,
-    items: &mut Vec<DisplayItem>,
-    paint_order: &mut usize,
-) {
-    let Some(&tid) = dom_to_taffy.get(&id) else { return };
-    let Ok(layout) = taffy.layout(tid) else { return };
-    let style = styles.get(&id).cloned().unwrap_or_default();
-    let rect = Rect { x: ox + layout.location.x, y: oy + layout.location.y, w: layout.size.width, h: layout.size.height };
-    let own_alpha = alpha * style.opacity;
-    let eff_bg = effective_bg_stops(&style, &bg_stops);
-    let my_idx = emit_node(dom, id, parent_scene_idx, rect, clip, &style, &eff_bg, own_alpha, nodes, items, paint_order);
-    let child_clip = if style.overflow_hidden { clip.intersection(&rect).unwrap_or(Rect::empty()) } else { clip };
-    if style.overflow_hidden { items.push(DisplayItem::PushClip { rect: child_clip, radius: style.border_radius }); }
-    for &c in &dom.nodes[id].children {
-        if dom.tag_name(c).is_some() && dom.tag_name(c) != Some("br") {
-            paint_positioned_subtree(dom, c, my_idx as isize, rect.x, rect.y, child_clip, eff_bg.clone(), own_alpha, styles, taffy, dom_to_taffy, nodes, items, paint_order);
-        }
+// Body overflow propagates to the viewport, which already clips. Push, child
+// clip and pop must all use this one condition.
+fn clips_children(dom: &DomArena, id: NodeId, style: &ComputedStyle) -> bool {
+    style.overflow_hidden && dom.tag_name(id) != Some("body")
+}
+
+fn text_metrics(wrapped: &text::WrappedText, clipped: bool, style: &ComputedStyle) -> TextMetrics {
+    let last_line = wrapped.lines.last().cloned().unwrap_or_default();
+    let last_w = wrapped.widths.last().copied().unwrap_or(0.0);
+    let prev_w = if wrapped.widths.len() >= 2 {
+        wrapped.widths[wrapped.widths.len() - 2]
+    } else {
+        0.0
+    };
+    TextMetrics {
+        lines: wrapped.lines.len(),
+        last_line_wrapped: wrapped.last_line_wrapped,
+        clipped,
+        font_family: style.font_family.clone(),
+        size_px: style.font_size,
+        line_height_px: style.line_height,
+        last_line_words: last_line.split_whitespace().count(),
+        last_line_width: last_w,
+        prev_line_width: prev_w,
     }
-    if style.overflow_hidden { items.push(DisplayItem::PopClip); }
+}
+
+fn paint_text(
+    scene_id: usize,
+    run: &str,
+    bounds: Rect,
+    style: &ComputedStyle,
+    items: &mut Vec<DisplayItem>,
+    text: &mut text::TextMeasurer,
+) -> text::WrappedText {
+    let Rect {
+        x: content_x,
+        y: content_y,
+        w: content_w,
+        ..
+    } = bounds;
+    // Layout measured this run at the same width. The tolerance absorbs the float
+    // error from subtracting padding again.
+    let wrapped = text.wrap_text(
+        run,
+        Some(content_w + 0.01),
+        &style.font_family,
+        style.font_size,
+        style.font_weight,
+        style.line_height,
+    );
+    // Half-leading centres the glyphs in the line box. Painters add the ascent.
+    let normal = text.normal_height(&style.font_family, style.font_size, style.font_weight);
+    let lead = (style.line_height - normal) / 2.0;
+    for (li, line) in wrapped.lines.iter().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let lw = wrapped.widths.get(li).copied().unwrap_or(0.0);
+        let lx = match style.text_align.as_str() {
+            "center" => content_x + ((content_w - lw) * 0.5).max(0.0),
+            "right" | "end" => content_x + (content_w - lw).max(0.0),
+            _ => content_x,
+        };
+        items.push(DisplayItem::TextLine {
+            font: text.custom_font(&style.font_family).cloned(),
+            node_id: scene_id,
+            text: line.clone(),
+            x: lx,
+            y: content_y + lead + li as f32 * style.line_height,
+            max_width: content_w,
+            font_family: style.font_family.clone(),
+            font_size: style.font_size,
+            font_weight: style.font_weight,
+            color: style.color,
+        });
+    }
+    wrapped
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -483,93 +964,183 @@ fn emit_node(
     id: NodeId,
     parent_scene_idx: isize,
     rect: Rect,
+    content_w: f32,
     clip: Rect,
     style: &ComputedStyle,
-    eff_bg: &[Rgba],
+    eff_bg: &[Background],
     alpha: f32,
     nodes: &mut Vec<SceneNode>,
     items: &mut Vec<DisplayItem>,
-    paint_order: &mut usize,
+    mark_count: &mut usize,
+    text: &mut text::TextMeasurer,
 ) -> usize {
     let scene_id = nodes.len();
-    let order = *paint_order;
-    *paint_order += 1;
     if let Some(sh) = &style.box_shadow {
-        items.push(DisplayItem::ShadowRect { node_id: scene_id, rect, color: sh.color, radius: style.border_radius, dx: sh.dx, dy: sh.dy, blur: sh.blur });
+        items.push(DisplayItem::ShadowRect {
+            node_id: scene_id,
+            rect,
+            color: sh.color,
+            radius: style.border_radius,
+            dx: sh.dx,
+            dy: sh.dy,
+            blur: sh.blur,
+        });
     }
     if let Some(grad) = &style.background_gradient {
-        items.push(DisplayItem::GradientRect { node_id: scene_id, rect, gradient: grad.clone(), radius: style.border_radius });
+        items.push(DisplayItem::GradientRect {
+            node_id: scene_id,
+            rect,
+            gradient: grad.clone(),
+            radius: style.border_radius,
+        });
     } else if style.background_color.a > 0 {
-        items.push(DisplayItem::FillRect { node_id: scene_id, rect, color: style.background_color, radius: style.border_radius });
+        items.push(DisplayItem::FillRect {
+            node_id: scene_id,
+            rect,
+            color: style.background_color,
+            radius: style.border_radius,
+        });
     }
     let bw = style.border_width[0];
     if bw > 0.0 && style.border_color.a > 0 {
-        items.push(DisplayItem::StrokeRect { node_id: scene_id, rect, color: style.border_color, width: bw, radius: style.border_radius });
+        items.push(DisplayItem::StrokeRect {
+            node_id: scene_id,
+            rect,
+            color: style.border_color,
+            width: bw,
+            radius: style.border_radius,
+        });
+    }
+    if clips_children(dom, id, style) {
+        items.push(DisplayItem::PushClip {
+            rect,
+            radius: style.border_radius,
+        });
     }
     let tag = dom.tag_name(id).unwrap_or("div").to_string();
+    if tag == "img" {
+        if let Some(image) = dom.attr(id, "src").and_then(|src| dom.images.get(src)) {
+            let mut content = rect;
+            content.x += style.padding[3] + style.border_width[3];
+            content.y += style.padding[0] + style.border_width[0];
+            content.w =
+                (rect.w - (content.x - rect.x) - style.padding[1] - style.border_width[1]).max(0.0);
+            content.h =
+                (rect.h - (content.y - rect.y) - style.padding[2] - style.border_width[2]).max(0.0);
+            let round_clip = style.border_radius > 0.0 && !style.overflow_hidden;
+            if round_clip {
+                items.push(DisplayItem::PushClip {
+                    rect,
+                    radius: style.border_radius,
+                });
+            }
+            items.push(DisplayItem::Image {
+                node_id: scene_id,
+                rect: content,
+                image: image.clone(),
+            });
+            if round_clip {
+                items.push(DisplayItem::PopClip);
+            }
+        }
+    }
     let is_input = tag == "input" || tag == "select";
     let direct_text = if is_input {
-        dom.attr(id, "value").or_else(|| dom.attr(id, "placeholder")).unwrap_or("").to_string()
+        dom.attr(id, "value")
+            .or_else(|| dom.attr(id, "placeholder"))
+            .unwrap_or("")
+            .to_string()
     } else if !has_element_children(dom, id) {
         direct_inline_text(dom, id)
     } else {
         String::new()
     };
-    let mut text_metrics = None;
-    let mut contrast = None;
+    let mut metrics = None;
     if !direct_text.trim().is_empty() {
         let content_x = rect.x + style.padding[3] + style.border_width[3];
         let content_y = rect.y + style.padding[0] + style.border_width[0];
-        let content_w = (rect.w - style.padding[1] - style.padding[3] - style.border_width[1] - style.border_width[3]).max(1.0);
-        let wrapped = text::wrap_text(&direct_text, Some(content_w), &style.font_family, style.font_size, style.font_weight, style.line_height);
-        for (li, line) in wrapped.lines.iter().enumerate() {
-            if line.is_empty() { continue; }
-            let lw = wrapped.widths.get(li).copied().unwrap_or(0.0);
-            let lx = match style.text_align.as_str() {
-                "center" => content_x + ((content_w - lw) * 0.5).max(0.0),
-                "right" | "end" => content_x + (content_w - lw).max(0.0),
-                _ => content_x,
-            };
-            items.push(DisplayItem::TextLine {
-                node_id: scene_id,
-                text: line.clone(),
-                x: lx,
-                y: content_y + li as f32 * style.line_height,
-                max_width: content_w,
-                font_family: style.font_family.clone(),
-                font_size: style.font_size,
-                font_weight: style.font_weight,
-                color: style.color,
-            });
-        }
-        let last_line = wrapped.lines.last().cloned().unwrap_or_default();
-        let last_w = wrapped.widths.last().copied().unwrap_or(0.0);
-        let prev_w = if wrapped.widths.len() >= 2 { wrapped.widths[wrapped.widths.len() - 2] } else { 0.0 };
-        text_metrics = Some(TextMetrics {
-            lines: wrapped.lines.len(),
-            font_family: style.font_family.clone(),
-            size_px: style.font_size,
-            line_height_px: style.line_height,
-            last_line_words: last_line.split_whitespace().count(),
-            last_line_width: last_w,
-            prev_line_width: prev_w,
-        });
-        contrast = Some(contrast_over_colors(style.color, eff_bg));
+        // Wrap at the width layout measured, not the pixel-rounded box.
+        let content_w = content_w.max(1.0);
+        let bounds = Rect {
+            x: content_x,
+            y: content_y,
+            w: content_w,
+            h: rect.h,
+        };
+        let wrapped = paint_text(scene_id, &direct_text, bounds, style, items, text);
+        let clipped = style.overflow_hidden
+            && (wrapped.max_line_width > content_w + 0.5
+                || wrapped.total_height
+                    + style.padding[0]
+                    + style.padding[2]
+                    + style.border_width[0]
+                    + style.border_width[2]
+                    > rect.h + 0.5);
+        metrics = Some(text_metrics(&wrapped, clipped, style));
     }
+    // Text runs beside element children are painted by collect_scene_nodes.
+    let text_child = dom.nodes[id]
+        .children
+        .iter()
+        .any(|&c| matches!(&dom.nodes[c].kind, NodeKind::Text(t) if !t.trim().is_empty()));
+    let contrast = (!direct_text.trim().is_empty() || text_child).then(|| {
+        contrast_over_samples(
+            eff_bg
+                .iter()
+                .map(|b| (b.paint(style.color, alpha).visible, b.visible)),
+        )
+    });
     let (role, interactive, focusable) = element_role(dom, id);
-    let label = dom.attr(id, "aria-label").map(|s| s.to_string())
-        .or_else(|| if !direct_text.trim().is_empty() { Some(direct_text.split_whitespace().collect::<Vec<_>>().join(" ")) } else { None })
+    let interactive = interactive && !style.disabled;
+    let label = dom
+        .accessible_label(id)
+        .or_else(|| {
+            if !direct_text.trim().is_empty() {
+                Some(direct_text.split_whitespace().collect::<Vec<_>>().join(" "))
+            } else {
+                None
+            }
+        })
         .unwrap_or_else(|| dom.visible_text(id));
-    let opaque = (style.background_color.a == 255 && alpha >= 0.99)
-        || style.background_gradient.as_ref().map(|g| g.stops.iter().all(|st| st.color.a == 255)).unwrap_or(false);
+    let opaque = alpha >= 1.0
+        && style
+            .background_gradient
+            .as_ref()
+            .map_or(style.background_color.a == 255, |g| {
+                g.stops.iter().all(|st| st.color.a == 255)
+            });
     let node_key = dom.node_key(id);
-    let locator = if interactive { Some(format!("scene-node={node_key}")) } else { None };
-    let mark = if interactive { Some(nodes.iter().filter(|n| n.interactive).count() + 1) } else { None };
+    let locator = if interactive {
+        Some(format!("scene-node={node_key}"))
+    } else {
+        None
+    };
+    let mark = interactive.then(|| {
+        *mark_count += 1;
+        *mark_count
+    });
     nodes.push(SceneNode {
-        id: scene_id, parent: parent_scene_idx, node_key, tag, role,
-        name: label.chars().take(256).collect(), box_rect: rect, clip,
-        paint_order: order, occluded_by: None, interactive, focusable, opaque,
-        text: text_metrics, contrast, style_ref: style.style_ref.clone(), locator, mark,
+        id: scene_id,
+        parent: parent_scene_idx,
+        node_key,
+        tag,
+        role,
+        name: label.chars().take(256).collect(),
+        box_rect: rect,
+        clip,
+        paint_order: scene_id,
+        occluded_by: None,
+        interactive,
+        focusable: focusable && !style.disabled,
+        pointer_events: style.pointer_events,
+        disabled: style.disabled,
+        opaque,
+        text: metrics,
+        contrast,
+        style_ref: style.style_ref.clone(),
+        style_sources: style.style_sources.clone(),
+        locator,
+        mark,
     });
     scene_id
 }
@@ -577,6 +1148,765 @@ fn emit_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn interaction_uses_pointer_targets_and_inherited_disabled_state() {
+        let mut dom = DomArena::parse_html(
+            r#"<style>body {margin:0}
+            button,.cover{position:absolute;top:0;left:0;width:100px;height:40px;padding:0;border:0}
+            .cover{pointer-events:none;background:black;z-index:5}
+            #second {left:120px}#label{position:absolute;top:60px}
+            </style><button id=target aria-labelledby=label>Click</button>
+            <div class=cover id=overlay></div><fieldset disabled><button id=second>Later</button></fieldset>
+            <label id=label for=field>Publish</label><input id=field>"#,
+        );
+        let a = frame_at(&dom, 0.0, &mut TransitionState::default());
+        let find = |key| a.nodes.iter().find(|n| n.node_key == key).unwrap();
+        let target = find("#target");
+        let overlay = find("#overlay");
+        assert_eq!(target.occluded_by, Some(overlay.id));
+        assert_eq!(a.hit_test(20.0, 20.0).unwrap().id, target.id);
+        assert_eq!(a.interaction_blocker(target.id), None);
+        assert!(!overlay.pointer_events);
+        assert!(find("#second").disabled);
+        assert!(!find("#second").focusable);
+        assert_eq!(target.name, "Publish");
+        assert_eq!(find("#field").name, "Publish");
+        let id = dom.find_first_tag("div").unwrap();
+        dom.set_style_prop(id, "pointer-events", "auto");
+        let b = frame_at(&dom, 1.0, &mut TransitionState::default());
+        assert_eq!(b.interaction_blocker(target.id), Some(overlay.id));
+        assert_ne!(a.content_hash, b.content_hash);
+        let fieldset = dom.find_first_tag("fieldset").unwrap();
+        dom.remove_attr(fieldset, "disabled");
+        let c = frame_at(&dom, 2.0, &mut TransitionState::default());
+        assert_ne!(b.content_hash, c.content_hash);
+    }
+
+    fn styled_frame(html: &str, css: &str, width: f32) -> SceneFrame {
+        let dom = DomArena::try_parse_html(html).unwrap();
+        build_scene(LayoutInput {
+            dom: &dom,
+            extra_css: &[("utilities.css".into(), css.into())],
+            tab_id: "style",
+            scene_id: "s",
+            frame_seq: 1,
+            clock_ms: 0.0,
+            clock_mode: ClockMode::Manual,
+            viewport: Viewport {
+                width,
+                height: 450.0,
+                dpr: 1.0,
+            },
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+        })
+    }
+
+    #[test]
+    fn hexi_utility_classes_resolve_at_phone_and_desktop_widths() {
+        // Geometry from DraftWorkspaceSkeleton and ComposerSurface. Set HEXI_DIST_CSS to
+        // exercise the same class lists against the full locally built stylesheet.
+        let fixture = r#"
+            @layer theme{:root,:host{--spacing:.25rem}}
+            @layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}}
+            @layer utilities{
+                .w-full{width:100%}.flex{display:flex}.flex-col{flex-direction:column}.items-center{align-items:center}
+                .justify-center{justify-content:center}.px-6{padding-inline:calc(var(--spacing) * 6)}
+                .pb-16{padding-bottom:calc(var(--spacing) * 16)}.gap-3{gap:calc(var(--spacing) * 3)}
+                .ms-3{margin-inline-start:calc(var(--spacing) * 3)}.w-28{width:calc(var(--spacing) * 28)}
+                .h-2{height:calc(var(--spacing) * 2)}.h-10{height:calc(var(--spacing) * 10)}
+                .max-w-\(--hero-composer-max-width\){max-width:var(--hero-composer-max-width)}
+                .\[--composer-inset\:7px\]{--composer-inset:7px}.\[--composer-send-size\:28px\]{--composer-send-size:28px}
+                .px-\(--composer-inset\){padding-inline:var(--composer-inset)}
+                .size-\(--composer-send-size\){width:var(--composer-send-size);height:var(--composer-send-size)}
+                @media (width>=40rem){.sm\:\[--composer-inset\:5px\]{--composer-inset:5px}}
+                .grid{display:grid}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}
+                @media (width>=40rem){.line\:grid-cols-\[minmax\(0\,1fr\)_auto\]:where([data-composer-layout=line],[data-composer-layout=line] *){grid-template-columns:minmax(0,1fr) auto}}
+            }
+            :root{--hero-composer-max-width:640px}
+        "#;
+        let css = std::env::var_os("HEXI_DIST_CSS")
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .unwrap_or_else(|| fixture.into());
+        let html = r#"<link rel="stylesheet" href="utilities.css">
+            <main id="workspace" style="height:450px" class="flex flex-col items-center justify-center px-6 pb-16">
+                <div id="group" class="flex w-full max-w-(--hero-composer-max-width) flex-col gap-3">
+                    <div id="pill" class="ms-3 h-2 w-28"></div>
+                    <div id="tray" class="h-10 w-full"></div>
+                </div>
+            </main>
+            <section id="composer" data-composer-layout="line" class="grid grid-cols-1 line:grid-cols-[minmax(0,1fr)_auto] [--composer-inset:7px] sm:[--composer-inset:5px] [--composer-send-size:28px] px-(--composer-inset)">
+                <div id="prompt" class="h-10"></div><div id="send" class="size-(--composer-send-size)"></div>
+            </section>"#;
+        for (width, x, w, inset) in [(390.0, 24.0, 342.0, 7.0), (800.0, 80.0, 640.0, 5.0)] {
+            let frame = styled_frame(html, &css, width);
+            let rect = |key| {
+                frame
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_key == key)
+                    .unwrap()
+                    .box_rect
+            };
+            assert_eq!(
+                rect("#pill"),
+                Rect {
+                    x: x + 12.0,
+                    y: 163.0,
+                    w: 112.0,
+                    h: 8.0
+                }
+            );
+            assert_eq!(
+                rect("#tray"),
+                Rect {
+                    x,
+                    y: 183.0,
+                    w,
+                    h: 40.0
+                }
+            );
+            let (send_x, send_y) = if width < 640.0 {
+                (inset, 490.0)
+            } else {
+                (width - inset - 28.0, 450.0)
+            };
+            assert_eq!(
+                rect("#send"),
+                Rect {
+                    x: send_x,
+                    y: send_y,
+                    w: 28.0,
+                    h: 28.0
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn cascade_respects_document_order_layers_and_conditionals() {
+        let html = r#"<style>@layer base, utilities; @layer base{#box{height:2px;width:3px !important}}
+            .subject{margin:0}</style><link rel=stylesheet href=utilities.css>
+            <style>.subject{margin-left:12px}</style><div id=box class=subject></div>"#;
+        let css = r#"@layer utilities{.subject{height:9px;width:20px !important}}
+            .subject{margin-left:91px}
+            @media screen and (min-width:640px) {
+                @supports (display:grid) { @layer utilities{.subject{height:24px}} }
+            }
+            @media (width < 30rem) { @layer utilities{.subject{height:14px}} }
+            @media (pointer:coarse){.subject{height:1px}}"#;
+        for (width, height) in [(390.0, 14.0), (500.0, 9.0), (640.0, 24.0)] {
+            let frame = styled_frame(html, css, width);
+            let b = frame
+                .nodes
+                .iter()
+                .find(|n| n.node_key == "#box")
+                .unwrap()
+                .box_rect;
+            assert_eq!((b.x, b.w, b.h), (20.0, 3.0, height));
+        }
+    }
+
+    #[test]
+    fn escaped_classes_and_functional_selectors_match_with_css_specificity() {
+        let dom = DomArena::parse_html(
+            r#"<section data-composer-layout=line><button class="w-2.5 sm:w-[4px] item" id="send"></button></section>"#,
+        );
+        let button = dom.find_first_tag("button").unwrap();
+        let sheet = css::parse_stylesheet(
+            "bundle",
+            r#"
+            .w-2\.5{width:10px}.item{height:30px}
+            .sm\:w-\[4px\]:where([data-composer-layout=line] *){width:4px}
+            :where(#send){height:9px}
+            button:is(#none,#send):not([disabled]){padding-left:5px}
+            .item{padding-left:1px}
+            section:has(> button.item) > .item{margin-top:8px}
+            button::after{width:200px}
+        "#,
+            0,
+        );
+        let style = resolve_style(
+            &dom,
+            button,
+            &[sheet],
+            &ComputedStyle::default(),
+            800.0,
+            450.0,
+        );
+        assert_eq!(style.width, LengthVal::Px(4.0));
+        assert_eq!(style.height, LengthVal::Px(30.0));
+        assert_eq!(style.padding[3], 5.0);
+        assert_eq!(style.margin[0], LengthVal::Px(8.0));
+    }
+
+    #[test]
+    fn nested_vars_resolve_fallbacks_and_reject_cycles() {
+        let frame = styled_frame(
+            "<div id=box></div>",
+            r#"
+            :root{--space:.25rem;--scale:3;--a:var(--b);--b:var(--a)}
+            #box{width:calc(var(--space) * var(--scale) + 2px);
+                height:var(--missing,clamp(2px,calc(2rem / 2),24px));
+                margin-left:var(--a,12px);margin-top:max(5px,calc(1vh * 2))}"#,
+            800.0,
+        );
+        assert_eq!(
+            frame.nodes[1].box_rect,
+            Rect {
+                x: 20.0,
+                y: 9.0,
+                w: 14.0,
+                h: 16.0
+            }
+        );
+    }
+
+    #[test]
+    fn diff_uses_geometry_declarations_even_when_color_wins_last() {
+        let css = ".wide{width:120px}.shift{left:30px}#box{position:absolute;height:20px;top:0;color:red}";
+        let a = styled_frame(
+            "<div id=box style='width:30px;left:10px'></div>",
+            css,
+            800.0,
+        );
+        let b = styled_frame("<div id=box class='wide shift'></div>", css, 800.0);
+        let diff = scene_ir::diff_frames(&a, &b, None);
+        assert_eq!(diff.moved[0].style_ref.as_ref().unwrap().rule, ".shift");
+        assert_eq!(diff.resized[0].style_ref.as_ref().unwrap().rule, ".wide");
+        assert_eq!(
+            diff.moved[0]
+                .style_ref
+                .as_ref()
+                .unwrap()
+                .property
+                .as_deref(),
+            Some("left")
+        );
+        assert_eq!(
+            diff.resized[0]
+                .style_ref
+                .as_ref()
+                .unwrap()
+                .property
+                .as_deref(),
+            Some("width")
+        );
+    }
+
+    #[test]
+    fn provenance_follows_parent_gap_and_issue_specific_styles() {
+        let css = "body{margin:0}main{display:flex;gap:2px}.spaced{gap:10px}
+            button{width:50px;height:12px;padding:0;border:0;background:white}
+            .faint{color:#aaa}.limited{overflow:hidden}.irrelevant{cursor:default}";
+        let a = styled_frame(
+            "<main><button>A</button><button id=b>B</button></main>",
+            css,
+            800.0,
+        );
+        let b = styled_frame("<main class=spaced><button>A</button><button id=b class='faint limited irrelevant'>B</button></main>",css,800.0);
+        let diff = scene_ir::diff_frames(&a, &b, None);
+        let movement = diff.moved.iter().find(|v| v.node_key == "#b").unwrap();
+        assert_eq!(
+            movement.style_ref.as_ref().unwrap().property.as_deref(),
+            Some("gap")
+        );
+        let audit = scene_ir::audit_frame(&b, None, &[], 45.0, 4.5, 24.0);
+        for (check, property) in [
+            ("contrast", "color"),
+            ("hit_target", "height"),
+            ("clip", "overflow"),
+        ] {
+            let issue = audit
+                .issues
+                .iter()
+                .find(|v| v.node_key == "#b" && v.check == check)
+                .unwrap();
+            assert_eq!(
+                issue.style_ref.as_ref().unwrap().property.as_deref(),
+                Some(property),
+                "{check}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_css_and_invalid_math_cannot_reset_valid_dimensions() {
+        let sheet = r#"
+            @layer components {
+                .outer { width:220px; @media (width >= 640px) {
+                    & > .inner { width:calc(2rem + 4px);height:12px }
+                } }
+            }
+            .inner {width:calc(1px / 0);height:calc(1px * 2px)}
+        "#;
+        let frame = styled_frame(
+            "<div class=outer><section class=inner></section></div>",
+            sheet,
+            800.0,
+        );
+        assert_eq!(
+            (frame.nodes[2].box_rect.w, frame.nodes[2].box_rect.h),
+            (36.0, 12.0)
+        );
+    }
+
+    #[test]
+    fn image_pixels_and_dimensions_reach_the_committed_frame() {
+        let mut dom = DomArena::parse_html("<style>body{margin:0}</style><img src='a.png' alt='Preview'><img id=scaled src='a.png' style='width:80px'>");
+        let bitmap = |v: u8| {
+            Arc::new(scene_ir::ImageData {
+                width: 4,
+                height: 2,
+                rgba: vec![v; 32].into(),
+            })
+        };
+        dom.images.insert("a.png".into(), bitmap(255));
+        let a = frame_at(&dom, 0.0, &mut TransitionState::default());
+        let images: Vec<_> = a
+            .display_list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Image { rect, image, .. } => Some((*rect, image)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(a.nodes[1].name, "Preview");
+        assert_eq!(images.len(), 2);
+        assert_eq!(
+            images[0].0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 4.0,
+                h: 2.0
+            }
+        );
+        assert_eq!((images[1].0.w, images[1].0.h), (80.0, 40.0));
+        assert!(Arc::ptr_eq(images[0].1, images[1].1));
+        dom.images.insert("a.png".into(), bitmap(123));
+        let b = frame_at(&dom, 0.0, &mut TransitionState::default());
+        assert_ne!(a.content_hash, b.content_hash);
+        assert_eq!(images[0].1.rgba[0], 255);
+    }
+
+    #[test]
+    fn text_line_carries_the_document_font_and_hashes_its_bytes() {
+        let mut dom = DomArena::parse_html("<div style='font-family:Demo'>Text</div>");
+        let face = Arc::new(scene_ir::FontData {
+            family: "Demo".into(),
+            bytes: Arc::from([1u8, 2, 3]),
+        });
+        dom.fonts.insert("demo".into(), face.clone());
+        let a = frame_at(&dom, 0.0, &mut TransitionState::default());
+        assert!(a.display_list.items.iter().any(
+            |item| matches!(item, DisplayItem::TextLine {font:Some(f),..} if Arc::ptr_eq(f,&face))
+        ));
+        dom.fonts.clear();
+        let b = frame_at(&dom, 0.0, &mut TransitionState::default());
+        assert_ne!(a.content_hash, b.content_hash);
+    }
+
+    fn frame_at(dom: &DomArena, clock_ms: f64, state: &mut TransitionState) -> SceneFrame {
+        build_scene_with_transitions(
+            LayoutInput {
+                dom,
+                extra_css: &[],
+                tab_id: "t",
+                scene_id: "s",
+                frame_seq: 1,
+                clock_ms,
+                clock_mode: ClockMode::Manual,
+                viewport: Viewport {
+                    width: 800.0,
+                    height: 450.0,
+                    dpr: 2.0,
+                },
+                scroll_x: 0.0,
+                scroll_y: 0.0,
+            },
+            state,
+        )
+    }
+
+    #[test]
+    fn mixed_inline_runs_keep_parent_text_and_source_order() {
+        let dom = DomArena::parse_html("<p>Buy <strong>two</strong> tickets</p>");
+        let frame = frame_at(&dom, 0.0, &mut TransitionState::default());
+        let runs: Vec<_> = frame
+            .display_list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::TextLine { text, x, y, .. } => Some((text.as_str(), *x, *y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            runs.iter().map(|r| r.0).collect::<Vec<_>>(),
+            ["Buy", "two", "tickets"]
+        );
+        assert!(
+            runs.windows(2).all(|p| p[0].1 < p[1].1 && p[0].2 == p[1].2),
+            "{runs:?}"
+        );
+    }
+
+    #[test]
+    fn dashboard_fits_both_default_body_margins() {
+        let articles = (0..60)
+            .map(|i| format!("<article>Sample {i}<br>{}%</article>", i * 31 % 100))
+            .collect::<String>();
+        let dom = DomArena::parse_html(&format!("<style>body{{font:18px system-ui}}main{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}}article{{padding:12px}}</style><h1>Runtime metrics</h1><main>{articles}</main>"));
+        let frame = frame_at(&dom, 0.0, &mut TransitionState::default());
+        let cells: Vec<_> = frame.nodes.iter().filter(|n| n.tag == "article").collect();
+        assert_eq!(cells.len(), 60);
+        for row in cells.chunks_exact(5) {
+            assert_eq!(row[0].box_rect.x, 8.0);
+            assert_eq!(row[4].box_rect.x + row[4].box_rect.w, 792.0);
+            assert!(row.iter().all(|n| n.text.as_ref().unwrap().lines == 2));
+        }
+        let audit = scene_ir::audit_frame(
+            &frame,
+            None,
+            &["orphan".into(), "clip".into()],
+            0.0,
+            1.0,
+            0.0,
+        );
+        assert!(audit.issues.is_empty(), "{:?}", audit.issues.first());
+    }
+
+    #[test]
+    fn audit_finds_clipped_text_and_low_contrast_after_compositing() {
+        let dom = DomArena::parse_html("<div id=cut style='width:8px;height:6px;overflow:hidden'>LongWord</div>
+        <div style='background:black;opacity:.2'><div id=faint style='color:white'>Faint text</div></div>");
+        let frame = frame_at(&dom, 0.0, &mut TransitionState::default());
+        let audit = scene_ir::audit_frame(&frame, None, &[], 45.0, 4.5, 24.0);
+        assert!(audit
+            .issues
+            .iter()
+            .any(|i| i.node_key == "#cut" && i.check == "clip"));
+        assert!(audit
+            .issues
+            .iter()
+            .any(|i| i.node_key == "#faint" && i.check == "contrast"));
+    }
+
+    fn painted_lines(frame: &SceneFrame, id: usize) -> Vec<(f32, f32)> {
+        frame
+            .display_list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::TextLine { node_id, x, y, .. } if *node_id == id => Some((*x, *y)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn long_text_wraps_inside_flex_rows_and_inline_runs() {
+        let words = "wrap these words ".repeat(20);
+        let frame = styled_frame(
+            &format!("<div id=row><span id=item>{words}</span></div><p id=para>{words}<a>link</a></p>"),
+            "body{margin:0}#row{display:flex;width:200px}#item{padding:0 10px}#para{width:200px;margin:0}",
+            800.0,
+        );
+        for key in ["#item", "#para"] {
+            let node = frame.nodes.iter().find(|n| n.node_key == key).unwrap();
+            let painted = painted_lines(&frame, node.id);
+            let text = node.text.as_ref().unwrap();
+            assert!(painted.len() > 1, "{key}: {painted:?}");
+            assert_eq!(text.lines, painted.len(), "{key}");
+            assert!(node.box_rect.w <= 200.0, "{key}: {:?}", node.box_rect);
+            assert!(
+                text.lines as f32 * text.line_height_px <= node.box_rect.h + 0.5,
+                "{key}: {:?}",
+                node.box_rect
+            );
+        }
+        let item = frame.nodes.iter().find(|n| n.node_key == "#item").unwrap();
+        assert!(painted_lines(&frame, item.id)
+            .iter()
+            .all(|line| line.0 >= item.box_rect.x + 10.0));
+    }
+
+    #[test]
+    fn rounded_boxes_paint_text_on_the_lines_layout_measured() {
+        // The border box is C + 0.98 at x 0.5, which rounds to C and leaves less
+        // content width than the measured label.
+        let frame = styled_frame(
+            "<button id=save>Save changes</button>",
+            "body{margin:0}button{position:absolute;left:0.5px;top:0;padding:0 0.49px;border:0;font:16px system-ui}",
+            800.0,
+        );
+        let save = frame.nodes.iter().find(|n| n.node_key == "#save").unwrap();
+        assert_eq!(painted_lines(&frame, save.id).len(), 1);
+        assert_eq!(save.text.as_ref().unwrap().lines, 1);
+    }
+
+    #[test]
+    fn body_overflow_hidden_clips_to_the_viewport() {
+        let frame = styled_frame(
+            "<div id=stage></div>",
+            "body{margin:0;overflow:hidden}#stage{position:fixed;top:0;left:0;width:800px;height:450px;background:#123}",
+            800.0,
+        );
+        let stage = frame.nodes.iter().find(|n| n.node_key == "#stage").unwrap();
+        assert_eq!(
+            stage.clip,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 800.0,
+                h: 450.0
+            }
+        );
+        assert_eq!(frame.hit_test(10.0, 10.0).unwrap().id, stage.id);
+        assert!(!frame
+            .display_list
+            .items
+            .iter()
+            .any(|item| matches!(item, DisplayItem::PushClip { .. })));
+    }
+
+    #[test]
+    fn tall_line_boxes_centre_their_glyphs() {
+        let frame = styled_frame(
+            "<div id=label>Label</div>",
+            "body{margin:0}#label{height:40px;line-height:40px;font-size:16px}",
+            800.0,
+        );
+        let label = frame.nodes.iter().find(|n| n.node_key == "#label").unwrap();
+        let (y, family, weight) = frame
+            .display_list
+            .items
+            .iter()
+            .find_map(|item| match item {
+                DisplayItem::TextLine {
+                    node_id,
+                    y,
+                    font_family,
+                    font_weight,
+                    ..
+                } if *node_id == label.id => Some((*y, font_family.clone(), *font_weight)),
+                _ => None,
+            })
+            .unwrap();
+        let fonts = BTreeMap::new();
+        let normal = text::TextMeasurer::new(&fonts).normal_height(&family, 16.0, weight);
+        assert!(normal < 30.0, "{normal}");
+        assert!(
+            (y - label.box_rect.y - (40.0 - normal) / 2.0).abs() < 0.01,
+            "{y} {normal}"
+        );
+    }
+
+    #[test]
+    fn text_beside_element_children_is_audited() {
+        let frame = styled_frame(
+            "<button id=save><i></i>Save</button><p id=note>Low contrast <b>x</b></p>",
+            "#save{color:#bbb;background:#fff}#note{color:#ccc}",
+            800.0,
+        );
+        let audit = scene_ir::audit_frame(&frame, None, &[], 45.0, 4.5, 24.0);
+        for key in ["#save", "#note"] {
+            let node = frame.nodes.iter().find(|n| n.node_key == key).unwrap();
+            assert_eq!(node.text.as_ref().unwrap().lines, 1, "{key}");
+            assert!(
+                audit
+                    .issues
+                    .iter()
+                    .any(|i| i.node_key == key && i.check == "contrast"),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_controls_inherit_text_style_and_shrink_to_their_label() {
+        for suffix in ["", "<p>Status</p>"] {
+            let frame = styled_frame(
+                &format!("<section><button>Clicks 0</button>{suffix}</section>"),
+                "body{font:13.5px/20px system-ui;color:#234567}button{font:inherit;color:inherit;padding:0;border:0}",
+                800.0,
+            );
+            let button = frame.nodes.iter().find(|n| n.tag == "button").unwrap();
+            let text = button.text.as_ref().unwrap();
+            assert_eq!(text.size_px, 13.5);
+            assert_eq!(button.box_rect.h, 20.0);
+            assert!((button.box_rect.w - text.last_line_width).abs() <= 1.0);
+        }
+    }
+
+    #[test]
+    fn ratio_is_preferred_over_empty_space_but_respects_intrinsic_content() {
+        let frame = styled_frame(
+            "<section id=short><div></div></section>
+             <section id=tall><div></div></section>
+             <section id=zero><div></div></section>",
+            "body{margin:0}section{display:grid;width:180px;max-width:120px;aspect-ratio:3 / 2;align-content:center}
+             div{height:120px}#short div{height:30px}#zero{min-height:0}",
+            800.0,
+        );
+        let heights: Vec<_> = frame
+            .nodes
+            .iter()
+            .filter(|n| n.tag == "section")
+            .map(|n| n.box_rect.h)
+            .collect();
+        assert_eq!(heights, [80.0, 120.0, 80.0]);
+    }
+
+    #[test]
+    fn cross_alignment_and_positioning_respect_the_containing_block() {
+        let frame = styled_frame(
+            "<main><div id=end></div><div id=center></div><div id=stretch></div></main>
+             <section><span><div id=child></div></span></section>
+             <div id=fixed></div><div id=absolute></div>",
+            "body{margin:12px}main{display:flex;align-items:flex-start;height:80px}
+             main div{width:28px;height:20px}#end{align-self:flex-end}
+             #center{align-self:center}#stretch{height:auto;align-self:stretch}
+             section{height:80px;width:140px}span{position:relative;top:40px;left:70px}
+             #child{width:20px;height:20px;position:relative;top:-50%;left:-50%}
+             #fixed,#absolute{width:10px;height:10px;top:2px;left:5px}
+             #fixed{position:fixed}#absolute{position:absolute}",
+            800.0,
+        );
+        let rect = |key| {
+            frame
+                .nodes
+                .iter()
+                .find(|n| n.node_key == key)
+                .unwrap()
+                .box_rect
+        };
+        assert_eq!(rect("#end").y, 72.0);
+        assert_eq!(rect("#center").y, 42.0);
+        assert_eq!(rect("#stretch").h, 80.0);
+        assert_eq!((rect("#child").x, rect("#child").y), (12.0, 92.0));
+        for key in ["#fixed", "#absolute"] {
+            assert_eq!((rect(key).x, rect(key).y), (5.0, 2.0));
+        }
+    }
+
+    #[test]
+    fn fixed_and_sticky_boxes_account_for_scroll_and_containing_blocks() {
+        let dom = DomArena::parse_html(
+            "<style>body{margin:0}main{height:1000px;margin-left:50px;padding-top:120px}
+            #sticky{position:sticky;top:8px;height:30px}
+            #fixed{position:fixed;right:12px;bottom:20px;width:100px;height:30px}
+            #abs{position:absolute;left:15px;top:200px;width:60px;height:20px}
+            </style><main><div id=sticky></div><div id=fixed></div><div id=abs></div></main>",
+        );
+        let frame = build_scene(LayoutInput {
+            dom: &dom,
+            extra_css: &[],
+            tab_id: "t",
+            scene_id: "s",
+            frame_seq: 1,
+            clock_ms: 0.0,
+            clock_mode: ClockMode::Manual,
+            viewport: Viewport {
+                width: 800.0,
+                height: 450.0,
+                dpr: 1.0,
+            },
+            scroll_x: 0.0,
+            scroll_y: 160.0,
+        });
+        let rect = |key| {
+            frame
+                .nodes
+                .iter()
+                .find(|n| n.node_key == key)
+                .unwrap()
+                .box_rect
+        };
+        assert_eq!(
+            rect("#fixed"),
+            Rect {
+                x: 688.0,
+                y: 400.0,
+                w: 100.0,
+                h: 30.0
+            }
+        );
+        assert_eq!(rect("#sticky").y, 8.0);
+        assert_eq!(
+            rect("#abs"),
+            Rect {
+                x: 15.0,
+                y: 40.0,
+                w: 60.0,
+                h: 20.0
+            }
+        );
+    }
+
+    #[test]
+    fn transition_uses_manual_elapsed_time_handles_interruption_and_forks() {
+        let mut dom = DomArena::parse_html(
+            "<div style='width:10px;height:20px;transition:width .2s linear 10ms'></div>",
+        );
+        let id = dom.find_first_tag("div").unwrap();
+        let mut state = TransitionState::default();
+        let width = |dom: &DomArena, time, state: &mut TransitionState| {
+            frame_at(dom, time, state).nodes[1].box_rect.w
+        };
+        assert_eq!(width(&dom, 0.0, &mut state), 10.0);
+        assert!(!state.is_animating(0.0));
+        dom.set_style_prop(id, "width", "210px");
+        assert_eq!(width(&dom, 90.0, &mut state), 10.0);
+        assert!(state.is_animating(90.0));
+        assert_eq!(width(&dom, 100.0, &mut state), 10.0);
+        assert_eq!(width(&dom, 200.0, &mut state), 110.0);
+        let mut fork = state.clone();
+        assert_eq!(width(&dom, 300.0, &mut fork), 210.0);
+        assert!(!fork.is_animating(300.0));
+        dom.set_style_prop(id, "width", "10px");
+        assert_eq!(width(&dom, 200.0, &mut state), 110.0);
+        assert_eq!(width(&dom, 310.0, &mut state), 60.0);
+        assert_eq!(width(&dom, 410.0, &mut state), 10.0);
+    }
+
+    #[test]
+    fn midpoint_paints_background_and_opacity_on_element_itself() {
+        let mut dom = DomArena::parse_html("<div style='background:black;opacity:1;height:20px;transition:all 100ms linear'></div>");
+        let id = dom.find_first_tag("div").unwrap();
+        let mut state = TransitionState::default();
+        frame_at(&dom, 0.0, &mut state);
+        dom.set_style_prop(id, "background", "white");
+        dom.set_style_prop(id, "opacity", "0");
+        let before = frame_at(&dom, 20.0, &mut state);
+        let during = frame_at(&dom, 70.0, &mut state);
+        assert!(matches!(
+            during.display_list.items.as_slice(),
+            [
+                DisplayItem::PushOpacity { alpha: 0.5 },
+                DisplayItem::FillRect {
+                    color: Rgba {
+                        r: 128,
+                        g: 128,
+                        b: 128,
+                        a: 255
+                    },
+                    ..
+                },
+                DisplayItem::PopOpacity
+            ]
+        ));
+        assert_ne!(before.content_hash, during.content_hash);
+        assert_eq!(
+            during.content_hash,
+            frame_at(&dom, 70.0, &mut state).content_hash
+        );
+        assert_eq!(frame_at(&dom, 120.0, &mut state).nodes.len(), 1);
+    }
 
     #[test]
     fn replacing_children_reclaims_removed_nodes() {
@@ -584,11 +1914,36 @@ mod tests {
         let p = dom.find_first_tag("p").unwrap();
         for i in 0..100 {
             dom.set_text_content(p, &format!("Update {i}"));
-            dom.replace_children_from_html(p, "<span id=active>Text</span>").unwrap();
+            dom.replace_children_from_html(p, "<span id=active>Text</span>")
+                .unwrap();
         }
         assert_eq!(dom.text_content(p), "Text");
-        assert_eq!(dom.nodes.iter().filter(|n| dom.attr(n.id, "id") == Some("active")).count(), 1);
+        assert_eq!(
+            dom.nodes
+                .iter()
+                .filter(|n| dom.attr(n.id, "id") == Some("active"))
+                .count(),
+            1
+        );
         assert!(dom.nodes.len() < 12);
+    }
+
+    #[test]
+    fn duplicate_html_ids_have_distinct_keys_in_document_order() {
+        let mut dom = DomArena::parse_html("<div id=x></div><div id=x></div>");
+        let ids = dom.collect_tags("div");
+        assert_eq!(dom.node_key(ids[0]), "#x");
+        assert_ne!(dom.node_key(ids[0]), dom.node_key(ids[1]));
+        dom.remove_attr(ids[0], "id");
+        assert_eq!(dom.node_key(ids[1]), "#x");
+        dom.set_attr(ids[0], "id", "x");
+        assert_ne!(dom.node_key(ids[0]), dom.node_key(ids[1]));
+        let mut state = TransitionState::default();
+        let a = frame_at(&dom, 0.0, &mut state);
+        dom.set_attr(ids[0], "style", "width:51px");
+        let b = frame_at(&dom, 1.0, &mut state);
+        let diff = scene_ir::diff_frames(&a, &b, None);
+        assert_eq!(diff.resized[0].node_key, "#x");
     }
 
     #[test]
@@ -599,15 +1954,74 @@ mod tests {
         let p = dom.find_first_tag("p").unwrap();
         assert!(dom.replace_children_from_html(p, &deep).is_err());
         assert_eq!(dom.visible_text(p), "Keep");
+        assert!(DomArena::try_parse_html(&format!("<template>{deep}</template>")).is_err());
+        let mut dom =
+            DomArena::try_parse_html(&format!("{}<p>Unchanged</p>", "<div>".repeat(35))).unwrap();
+        let p = dom.find_first_tag("p").unwrap();
+        assert!(dom
+            .replace_children_from_html(p, &"<section>".repeat(20))
+            .is_err());
+        assert_eq!(dom.text_content(p), "Unchanged");
+    }
+
+    #[test]
+    fn serializing_dom_mutations_keeps_text_inert_and_css_values_intact() {
+        let mut dom = DomArena::parse_html(
+            r#"<div style="font-family:'a;b';color:#fff !IMPORTANT">OK</div><script>1<2</script>"#,
+        );
+        let id = dom.find_first_tag("div").unwrap();
+        dom.set_style_prop(id, "opacity", "0.8");
+        let style = resolve_style(&dom, id, &[], &ComputedStyle::default(), 400.0, 300.0);
+        assert_eq!(style.font_family, "a;b");
+        assert_eq!(style.color, Rgba::WHITE);
+        dom.set_text_content(id, "One <b> & two");
+        let html = dom.serialize_html(dom.doc_id);
+        assert!(html.contains("One &lt;b&gt; &amp; two"));
+        assert!(html.contains("<script>1<2</script>"));
+    }
+
+    #[test]
+    fn malformed_html_and_css_have_bounded_output() {
+        for html in [
+            "<b><p>a<i>b</b>c</i><table>outside<tr><td>inside",
+            "<template><svg><foreignObject><div>Hi</div></foreignObject></svg></template>",
+            "<div style='width:NaNpx;color:rgb(bad)'><svg><title>Test</title></svg>",
+            "<table><b><td>malformed</table></span><!--",
+        ] {
+            let dom = DomArena::try_parse_html(html).unwrap();
+            let frame = frame_at(&dom, 0.0, &mut TransitionState::default());
+            assert!(frame.nodes.iter().all(|n| n.box_rect.area().is_finite()));
+        }
+        let deep = format!(
+            "{}div{{width:1px}}{}div{{width:2px}}",
+            "@layer{".repeat(1024),
+            "}".repeat(1024)
+        );
+        let sheet = css::parse_stylesheet("deep", &deep, 0);
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].declarations[0].value, "2px");
+        let tracks = "repeat(64,1fr) ".repeat(512);
+        let sheet =
+            css::parse_stylesheet("grid", &format!("div{{grid-template-columns:{tracks}}}"), 0);
+        let dom = DomArena::parse_html("<div></div>");
+        let id = dom.find_first_tag("div").unwrap();
+        let style = resolve_style(&dom, id, &[sheet], &ComputedStyle::default(), 400.0, 300.0);
+        assert!(style.grid_cols.len() <= 256);
     }
 
     #[test]
     fn unsupported_selectors_and_nonfinite_values_are_rejected() {
-        for selector in [":not(.foo)", "button:unknown", "#", "header >", "input[open"] {
-            assert!(css::parse_selector_list(selector).0.is_empty(), "{selector}");
+        for selector in [":not()", "button:unknown", "#", "header >", "input[open"] {
+            assert!(
+                css::parse_selector_list(selector).0.is_empty(),
+                "{selector}"
+            );
         }
         for invalid in ["NaNpx", "1e100px", "infem", "NaNvh", "NaN%"] {
-            assert_eq!(css::parse_length(invalid, 16.0, 100.0, 100.0), LengthVal::Auto);
+            assert_eq!(
+                css::parse_length(invalid, 16.0, 100.0, 100.0),
+                LengthVal::Auto
+            );
         }
     }
 
@@ -641,14 +2055,28 @@ article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac
 <button id="cta">Go</button><div id="modal"></div>"#;
         let dom = DomArena::parse_html(html);
         let frame = build_scene(LayoutInput {
-            dom: &dom, extra_css: &[], tab_id: "t", scene_id: "s1", frame_seq: 1,
-            clock_ms: 0.0, clock_mode: ClockMode::Manual,
-            viewport: Viewport { width: 800.0, height: 450.0, dpr: 2.0 },
-            scroll_x: 0.0, scroll_y: 0.0,
+            dom: &dom,
+            extra_css: &[],
+            tab_id: "t",
+            scene_id: "s1",
+            frame_seq: 1,
+            clock_ms: 0.0,
+            clock_mode: ClockMode::Manual,
+            viewport: Viewport {
+                width: 800.0,
+                height: 450.0,
+                dpr: 2.0,
+            },
+            scroll_x: 0.0,
+            scroll_y: 0.0,
         });
         let articles: Vec<_> = frame.nodes.iter().filter(|n| n.tag == "article").collect();
         assert_eq!(articles.len(), 2);
-        assert!(articles[1].box_rect.x > articles[0].box_rect.x + articles[0].box_rect.w, "grid columns should lay out side by side");
+        assert_eq!(articles[1].text.as_ref().unwrap().lines, 2);
+        assert!(
+            articles[1].box_rect.x > articles[0].box_rect.x + articles[0].box_rect.w,
+            "grid columns should lay out side by side"
+        );
         assert!(articles[0].contrast.as_ref().unwrap().wcag > 4.0);
         let cta = frame.nodes.iter().find(|n| n.node_key == "#cta").unwrap();
         let modal = frame.nodes.iter().find(|n| n.node_key == "#modal").unwrap();

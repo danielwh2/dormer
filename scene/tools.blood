@@ -5,9 +5,9 @@ pub fn tools() -> Vec<contract.Tool> {
         contract.Tool { name: "scene_query", description: "Query the tab's typed SceneFrame arena without rasterizing. Returns capability='scene' on the Rust engine or 'wk_approx' on WebKit fallback.", required: [], optional: ["tabId", "role", "selector", "text", "rect", "interactiveOnly", "maxNodes"] },
         contract.Tool { name: "scene_diff", description: "Compute structural diffs (added, removed, moved, resized, contrast, occlusion) between two SceneFrame snapshots.", required: ["fromSceneId", "toSceneId"], optional: ["includePixels", "threshold"] },
         contract.Tool { name: "scene_audit", description: "Audit the current SceneFrame for layout overlap, clipping, low contrast, orphan wraps, occlusion and undersized hit targets.", required: [], optional: ["tabId", "checks", "minApca", "minWcag", "minHitPx"] },
-        contract.Tool { name: "tab_fork", description: "Clone a live scene tab into a new tabId for parallel speculative edits or clicks without reloading.", required: ["newTabId"], optional: ["tabId", "cloneJsMode"] },
-        contract.Tool { name: "clock_step", description: "Switch a scene tab between live and manual deterministic clocks, advancing timers, requestAnimationFrame and CSS animations.", required: ["mode"], optional: ["tabId", "deltaMs", "frames"] },
-        contract.Tool { name: "scene_render", description: "Rasterize a SceneFrame on demand to a PNG or an IOSurface handle for zero-copy VideoToolbox encoding.", required: [], optional: ["tabId", "sceneId", "output", "format", "marks"] },
+        contract.Tool { name: "tab_fork", description: "Fork a Scene tab by replaying recorded operations against its original document. Only replay mode is supported.", required: ["newTabId"], optional: ["tabId", "cloneJsMode"] },
+        contract.Tool { name: "clock_step", description: "Switch a scene tab between live and manual deterministic clocks, advancing timers, requestAnimationFrame and supported CSS transitions. Supply deltaMs or frames at 60 Hz.", required: ["mode"], optional: ["tabId", "deltaMs", "frames"] },
+        contract.Tool { name: "scene_render", description: "Rasterize a SceneFrame on demand to a PNG or a single-use IOSurface handle for media_transcode.", required: [], optional: ["tabId", "sceneId", "output", "format", "marks"] },
     ]
 }
 
@@ -46,7 +46,7 @@ pub fn validate(a: std.json.Cursor) -> str fails { std.json.Bad } {
     }
     if a.get_field("cloneJsMode")?.is_some() {
         let js_mode = a.str_or("cloneJsMode", "")?
-        if js_mode != "replay" && js_mode != "process" { return "Invalid cloneJsMode" }
+        if js_mode != "replay" { return "Only replay mode is supported" }
     }
     if a.get_field("format")?.is_some() {
         let fmt = a.str_or("format", "")?

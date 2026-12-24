@@ -3,6 +3,8 @@ use std::{ffi::c_void, ptr::NonNull};
 
 #[link(name = "bnk")]
 unsafe extern "C" {
+    fn blood_thread_enter() -> i32;
+    fn blood_thread_leave();
     fn bnk_call(name: *const u8, len: usize, args: *const u8, size: usize,
                 out: *mut u8, capacity: usize) -> u64;
     fn bnk_read(out: *mut u8, capacity: usize) -> u64;
@@ -30,10 +32,12 @@ pub fn native_view(tab: &str) -> Option<NonNull<c_void>> {
 fn main() {
     let url = std::env::args().nth(1).expect("pass an HTTP URL");
     assert!(!url.contains(['"', '\\']) && !url.chars().any(char::is_control));
+    assert_eq!(unsafe { blood_thread_enter() }, 0);
     let args = format!(r#"{{"url":"{url}","lockOrigin":true}}"#);
     println!("{}", call("preview_open", &args).unwrap());
     let _view = native_view("default").expect("tab open");
     // In a GPUI window, use the SDK gpui.rs attach helper for this tab.
     println!("{}", call("preview_close", "{}").unwrap());
     assert!(native_view("default").is_none());
+    unsafe { blood_thread_leave() };
 }

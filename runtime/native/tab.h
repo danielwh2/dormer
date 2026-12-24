@@ -34,8 +34,9 @@ extern id<WKURLSchemeHandler> Assets(NSString *path);
 - (void)acceptDownload:(WKDownload *)download;
 - (Object)prepareUpload:(NSString *)name;
 @end
+void ForgetWKScenes(NSString *key);
 Object SceneRustCall(NSString *name, Object args);
-BOOL BNKCanAddTab(NSString *key);
+void DispatchScene(NSString *name, Object args, Reply done);
 BNKTab *BNKTabForKey(NSString *key);
 BOOL Local(NSURL *url);
 BOOL Permitted(NSURL *url, NSURL *origin, BOOL local);
