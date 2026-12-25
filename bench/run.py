@@ -135,13 +135,13 @@ class Electron(Lines):
 
 class Chrome:
     # Chromium reads CDP on fd 3 and writes NUL-framed responses on fd 4.
-    def __init__(self,url,profile,scale):
+    def __init__(self,url,profile,scale,flags=()):
         read_in, self.send = os.pipe()
         self.receive, write_out = os.pipe()
         def pipes():
             os.dup2(read_in,3,inheritable=True)
             os.dup2(write_out,4,inheritable=True)
-        self.proc = sp.Popen([CHROME,'--mute-audio','--remote-debugging-pipe','--user-data-dir='+profile,'--no-first-run','about:blank'],
+        self.proc = sp.Popen([CHROME,*flags,'--mute-audio','--remote-debugging-pipe','--user-data-dir='+profile,'--no-first-run','about:blank'],
             close_fds=False,preexec_fn=pipes,stderr=sp.DEVNULL)
         os.close(read_in)
         os.close(write_out)
@@ -161,12 +161,17 @@ class Chrome:
             pass
 
     def read(self):
-        while 0 not in self.buffer:
-            chunk = os.read(self.receive,262144)
+        # Search only new bytes. Rescanning would charge Chromium for large screenshots.
+        end = self.buffer.find(0)
+        while end < 0:
+            chunk = os.read(self.receive,1048576)
             if not chunk:
                 raise RuntimeError('CDP disconnected')
+            found = chunk.find(0)
+            end = len(self.buffer)+found if found >= 0 else -1
             self.buffer.extend(chunk)
-        line, _, self.buffer = self.buffer.partition(b'\0')
+        line = bytes(self.buffer[:end])
+        del self.buffer[:end+1]
         return json.loads(line)
 
     def send_command(self,method,**params):

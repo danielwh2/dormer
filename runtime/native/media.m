@@ -265,7 +265,7 @@ static NSString *FinishVideo(AVAssetWriter *writer) {
     return nil;
 }
 
-extern bool dormer_scene_record_begin(const uint8_t *, size_t, uint32_t);
+extern bool dormer_scene_record_begin(const uint8_t *, size_t, uint32_t, uint32_t);
 extern IOSurfaceRef dormer_scene_record_next(void) CF_RETURNS_RETAINED;
 extern void dormer_scene_record_end(void);
 extern void dormer_scene_last_error(uint8_t *, size_t, size_t *);
@@ -430,7 +430,8 @@ static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio
         if (args[@"sceneTabId"]) {
             NSData *key = [args[@"sceneTabId"] dataUsingEncoding:NSUTF8StringEncoding];
             Object opened = OnSceneThread(^Object {
-                if (!dormer_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue]))
+                if (!dormer_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue],
+                                               [args[@"frameCount"] unsignedIntValue]))
                     return Failure(RecordingError());
                 return @{};
             });

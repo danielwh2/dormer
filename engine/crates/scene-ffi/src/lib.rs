@@ -175,64 +175,142 @@ pub unsafe extern "C" fn dormer_scene_copy_surface(
     .unwrap_or(core::ptr::null_mut())
 }
 
+/// Script and layout stay in order on the owning thread. Finished frames are immutable,
+/// so several paint at once while the encoder works on earlier ones.
 #[cfg(target_os = "macos")]
-thread_local! {
-    static RECORDING: RefCell<Option<scene_runtime::Recording>> = const { RefCell::new(None) };
-}
+mod recorder {
+    use super::{store_error, ENGINE};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::panic::catch_unwind;
+    use std::sync::Arc;
+    use std::thread::{self, JoinHandle};
 
-/// # Safety
-/// The key must be readable for len bytes. The host owns one recording per thread.
-#[cfg(target_os = "macos")]
-#[no_mangle]
-pub unsafe extern "C" fn dormer_scene_record_begin(key: *const u8, len: usize, fps: u32) -> bool {
-    catch_unwind(|| {
-        if key.is_null() || !(1..=128).contains(&len) {
-            return false;
-        }
-        let Ok(id) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(key, len) }) else {
-            return false;
-        };
-        match ENGINE.with_borrow(|engine| engine.recording(id, fps)) {
-            Ok(recording) => {
-                RECORDING.set(Some(recording));
-                true
-            }
-            Err(message) => {
-                store_error(&message);
-                false
-            }
-        }
-    })
-    .unwrap_or(false)
-}
+    const PAINTERS: usize = 4;
+    const MAX_BYTES: usize = 256 * 1024 * 1024;
 
-/// Transfer one retained IOSurface to the caller. No public handle is created.
-#[cfg(target_os = "macos")]
-#[no_mangle]
-pub extern "C" fn dormer_scene_record_next() -> *mut core::ffi::c_void {
-    let result = catch_unwind(|| {
-        RECORDING.with_borrow_mut(|slot| {
-            let frame = slot.as_mut().ok_or("No active recording")?.next_frame()?;
-            scene_gpu::render_owned_iosurface(&frame.display_list, &[])
-        })
-    });
-    match result {
-        Ok(Ok(surface)) => surface,
-        Ok(Err(message)) => {
-            store_error(&message);
-            core::ptr::null_mut()
-        }
-        Err(_) => {
-            store_error("Scene recording failed");
-            core::ptr::null_mut()
+    struct Surface(*mut core::ffi::c_void);
+    // One owner at a time. IOSurface reference counting is thread safe.
+    unsafe impl Send for Surface {}
+
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            extern "C" {
+                fn CFRelease(value: *mut core::ffi::c_void);
+            }
+            unsafe { CFRelease(self.0) }
         }
     }
-}
 
-#[cfg(target_os = "macos")]
-#[no_mangle]
-pub extern "C" fn dormer_scene_record_end() {
-    let _ = catch_unwind(|| RECORDING.set(None));
+    struct Recorder {
+        recording: scene_runtime::Recording,
+        left: u32,
+        painting: VecDeque<JoinHandle<Result<Surface, String>>>,
+    }
+
+    impl Recorder {
+        fn next(&mut self) -> Result<Surface, String> {
+            let mut limit = PAINTERS;
+            while self.left > 0 && self.painting.len() < limit {
+                let list = match self.recording.next_frame() {
+                    Ok(frame) => Ok(Arc::clone(&frame.display_list)),
+                    // Script cannot continue. Frames already painting still come first.
+                    Err(message) => {
+                        self.left = 1;
+                        Err(message)
+                    }
+                };
+                self.left -= 1;
+                if let Ok(list) = &list {
+                    let view = list.viewport;
+                    let bytes = (view.width * view.height * view.dpr * view.dpr * 4.0) as usize;
+                    limit = (MAX_BYTES / bytes.max(1)).clamp(1, PAINTERS);
+                }
+                self.painting.push_back(
+                    thread::Builder::new()
+                        .name("dormer.paint".into())
+                        .spawn(move || scene_gpu::render_owned_iosurface(&*list?, &[]).map(Surface))
+                        .map_err(|_| "Cannot start a paint thread")?,
+                );
+            }
+            self.painting
+                .pop_front()
+                .ok_or("No frames left")?
+                .join()
+                .map_err(|_| "Scene painting failed")?
+        }
+    }
+
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            for paint in self.painting.drain(..) {
+                let _ = paint.join();
+            }
+        }
+    }
+
+    thread_local! {
+        static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
+    }
+
+    /// # Safety
+    /// The key must be readable for len bytes. The host owns one recording per thread.
+    #[no_mangle]
+    pub unsafe extern "C" fn dormer_scene_record_begin(
+        key: *const u8,
+        len: usize,
+        fps: u32,
+        frames: u32,
+    ) -> bool {
+        catch_unwind(|| {
+            if key.is_null() || !(1..=128).contains(&len) {
+                return false;
+            }
+            let Ok(id) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(key, len) })
+            else {
+                return false;
+            };
+            match ENGINE.with_borrow(|engine| engine.recording(id, fps)) {
+                Ok(recording) => {
+                    RECORDER.set(Some(Recorder {
+                        recording,
+                        left: frames,
+                        painting: VecDeque::new(),
+                    }));
+                    true
+                }
+                Err(message) => {
+                    store_error(&message);
+                    false
+                }
+            }
+        })
+        .unwrap_or(false)
+    }
+
+    /// Transfer one retained IOSurface to the caller. No public handle is created.
+    #[no_mangle]
+    pub extern "C" fn dormer_scene_record_next() -> *mut core::ffi::c_void {
+        let result = catch_unwind(|| {
+            RECORDER.with_borrow_mut(|slot| slot.as_mut().ok_or("No active recording")?.next())
+        });
+        match result {
+            Ok(Ok(surface)) => std::mem::ManuallyDrop::new(surface).0,
+            Ok(Err(message)) => {
+                store_error(&message);
+                core::ptr::null_mut()
+            }
+            Err(_) => {
+                store_error("Scene recording failed");
+                core::ptr::null_mut()
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn dormer_scene_record_end() {
+        let _ = catch_unwind(|| RECORDER.set(None));
+    }
 }
 
 /// Claim a handle once on the rendering thread. Caller owns one CFRelease on success.
@@ -266,6 +344,66 @@ mod tests {
             dormer_scene_last_error(null_mut(), 0, &mut len);
         }
         len
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn parallel_painting_keeps_order_pixels_and_errors() {
+        use recorder::*;
+        extern "C" {
+            fn IOSurfaceLock(s: *mut core::ffi::c_void, options: u32, seed: *mut u32) -> i32;
+            fn IOSurfaceUnlock(s: *mut core::ffi::c_void, options: u32, seed: *mut u32) -> i32;
+            fn IOSurfaceGetBaseAddress(s: *mut core::ffi::c_void) -> *const u8;
+            fn IOSurfaceGetAllocSize(s: *mut core::ffi::c_void) -> usize;
+            fn CFRelease(s: *mut core::ffi::c_void);
+        }
+        // Copy the pixels, then release the surface.
+        let pixels = |s: *mut core::ffi::c_void| unsafe {
+            assert!(!s.is_null());
+            assert_eq!(IOSurfaceLock(s, 1, null_mut()), 0);
+            let bytes =
+                std::slice::from_raw_parts(IOSurfaceGetBaseAddress(s), IOSurfaceGetAllocSize(s))
+                    .to_vec();
+            IOSurfaceUnlock(s, 1, null_mut());
+            CFRelease(s);
+            bytes
+        };
+        let call = |name: &str, args: Value| {
+            let out = ENGINE.with_borrow_mut(|e| e.call(name, &args));
+            assert!(out.get("error").is_none(), "{out}");
+        };
+        call(
+            "preview_open",
+            json!({"url":"about:blank","clock":"manual","width":160,"height":90}),
+        );
+        call(
+            "preview_evaluate",
+            json!({"expression":"let n=0;const f=()=>{document.body.innerHTML='<p>Frame '+(++n)+'</p>';if(n===9)crypto.getRandomValues(new Uint8Array(1));requestAnimationFrame(f)};requestAnimationFrame(f)"}),
+        );
+        let begin =
+            |frames| unsafe { dormer_scene_record_begin(b"default".as_ptr(), 7, 60, frames) };
+        let mut serial = ENGINE.with_borrow(|e| e.recording("default", 60)).unwrap();
+        assert!(begin(20));
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..9 {
+            let list = serial.next_frame().unwrap().display_list.clone();
+            let expected = pixels(scene_gpu::render_owned_iosurface(&list, &[]).unwrap());
+            assert!(pixels(dormer_scene_record_next()) == expected);
+            assert!(seen.insert(expected));
+        }
+        // The script fails on frame 10. Every earlier frame was still delivered.
+        assert!(dormer_scene_record_next().is_null());
+        assert!(error_len() > 0);
+        assert!(dormer_scene_record_next().is_null());
+        // Stop with frames still painting, then record exactly as many as requested.
+        assert!(begin(20));
+        pixels(dormer_scene_record_next());
+        dormer_scene_record_end();
+        assert!(begin(2));
+        pixels(dormer_scene_record_next());
+        pixels(dormer_scene_record_next());
+        assert!(dormer_scene_record_next().is_null());
+        dormer_scene_record_end();
     }
 
     #[test]
