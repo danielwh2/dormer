@@ -398,7 +398,10 @@ impl QuickJsEngine {
                     .set((Instant::now() + execution).min(self.budget.hard_stop.get()));
                 entry.eval().map_err(js_error)?.1.into_value()
             } else {
-                c.eval(script).map_err(js_error)?
+                // Classic scripts are not strict unless they say so. Modules always are.
+                let mut loose = rquickjs::context::EvalOptions::default();
+                loose.strict = false;
+                c.eval_with_options(script, loose).map_err(js_error)?
             };
             c.drain_jobs().map_err(|e| format!("js microtask: {e}"))?;
             let value = if let Some(promise) = value.as_promise() {
@@ -672,7 +675,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             out.ops[0]["value"],
-            json!(["First", ["div", {}, []], ["main", {"id":"root"}, ["App"]]])
+            json!(["First", ["div", {}, [], null], ["main", {"id":"root"}, ["App"], 2]])
         );
     }
 
@@ -806,7 +809,8 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("broken listener"));
-        assert_eq!(out.ops[0]["value"], "second listener");
+        let title = js.eval("document.title", 0.0).unwrap().value;
+        assert_eq!(title, "second listener");
     }
 
     #[test]
@@ -883,7 +887,7 @@ mod tests {
         js.eval("window.addEventListener('popstate', e=>document.title=String(e.state.page)); history.back()",0.0).unwrap();
         let back = js.tick(0.0).unwrap();
         assert_eq!(back.ops[0]["value"], "kit://app/start/");
-        assert_eq!(back.ops[1]["value"], "1");
+        assert_eq!(js.eval("document.title", 0.0).unwrap().value, "1");
     }
 
     #[test]
@@ -922,7 +926,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             edited.ops[0],
-            json!({"op":"set_children","key":"#p","value":["Get ",["b",{"id":"count"},["2"]]," tickets"]})
+            json!({"op":"set_children","key":"#p","value":["Get ",["b",{"id":"count"},["2"],2]," tickets"]})
         );
         let changed = js
             .eval("document.getElementById('count').textContent = '4'", 0.0)
@@ -948,7 +952,8 @@ mod tests {
         assert_eq!(middle.timers_fired, 1);
         assert_eq!(middle.next_timer_ms, Some(50.0));
         assert!(middle.console.is_empty());
-        assert_eq!(middle.ops[0]["value"], "started");
+        let title = js.eval("document.title", 30.0).unwrap().value;
+        assert_eq!(title, "started");
         let end = js.tick(100.0).unwrap();
         assert_eq!(end.timers_fired, 2);
         assert_eq!(end.console[0]["text"], "done");
@@ -1317,19 +1322,18 @@ mod tests {
                 Err("Missing rooted module".into())
             }
         })).unwrap();
-        let out = js
-            .module(
-                "kit://app/ui/main.js",
-                "
+        js.module(
+            "kit://app/ui/main.js",
+            "
             import {value, url} from './value.js';
             const again = await import('./value.js');
             document.title = String(value + again.value);
             globalThis.observed = [loads, url, import.meta.url, Date.now()];
         ",
-                17.0,
-            )
-            .unwrap();
-        assert_eq!(out.ops[0]["value"], "84");
+            17.0,
+        )
+        .unwrap();
+        assert_eq!(js.eval("document.title", 17.0).unwrap().value, "84");
         assert_eq!(
             js.eval("observed", 17.0).unwrap().value,
             json!([1, "kit://app/ui/value.js", "kit://app/ui/main.js", 17])
@@ -1366,7 +1370,7 @@ mod tests {
         assert_eq!(out.ops.len(), 1);
         assert_eq!(
             out.ops[0],
-            json!({"op":"set_children","key":"#root","value":[["button",{"id":"inc","title":"\"hi\""},["0 < 1"]]]})
+            json!({"op":"set_children","key":"#root","value":[["button",{"id":"inc","title":"\"hi\""},["0 < 1"],null]]})
         );
         js.seed_document("kit://app/", "", &json!([root,{"key":"#inc","tag":"button","id":"inc","domId":2,"parentId":1,"attrs":{"id":"inc"},"text":"0 < 1"}]), 0.0).unwrap();
         let clicked = js

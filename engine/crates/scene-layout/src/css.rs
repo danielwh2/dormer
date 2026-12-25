@@ -607,84 +607,38 @@ fn parse_complex_selector(parser: &mut Parser, within_has: bool) -> Option<Compl
 }
 
 pub fn matches_selector(dom: &DomArena, id: NodeId, sel: &ComplexSelector) -> bool {
-    let Some(first) = sel.parts.first() else {
-        return false;
+    matches_from(dom, id, &sel.parts)
+}
+
+/// Match `parts` from the right, starting at `id`. Each part names the step to the next one.
+/// A descendant or sibling step tries every candidate, since the first that fits this part
+/// may not fit the rest.
+fn matches_from(dom: &DomArena, id: NodeId, parts: &[(Combinator, CompoundSelector)]) -> bool {
+    let Some(((step, compound), rest)) = parts.split_first() else {
+        return true;
     };
-    if !matches_compound(dom, id, &first.1) {
+    if !matches_compound(dom, id, compound) {
         return false;
     }
-    let mut cur = id;
-    let mut pending = first.0;
-    for part in sel.parts.iter().skip(1) {
-        match pending {
-            Combinator::Descendant => {
-                let mut found = None;
-                let mut p = dom.nodes[cur].parent;
-                while let Some(pid) = p {
-                    if matches_compound(dom, pid, &part.1) {
-                        found = Some(pid);
-                        break;
-                    }
-                    p = dom.nodes[pid].parent;
-                }
-                let Some(next) = found else { return false };
-                cur = next;
-            }
-            Combinator::Child => {
-                let Some(pid) = dom.nodes[cur].parent else {
-                    return false;
-                };
-                if !matches_compound(dom, pid, &part.1) {
-                    return false;
-                }
-                cur = pid;
-            }
-            Combinator::AdjacentSibling => {
-                let Some(pid) = dom.nodes[cur].parent else {
-                    return false;
-                };
-                let sibs: Vec<NodeId> = dom.nodes[pid]
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|&c| dom.tag_name(c).is_some())
-                    .collect();
-                let Some(pos) = sibs.iter().position(|&c| c == cur) else {
-                    return false;
-                };
-                if pos == 0 || !matches_compound(dom, sibs[pos - 1], &part.1) {
-                    return false;
-                }
-                cur = sibs[pos - 1];
-            }
-            Combinator::GeneralSibling => {
-                let Some(pid) = dom.nodes[cur].parent else {
-                    return false;
-                };
-                let sibs: Vec<NodeId> = dom.nodes[pid]
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|&c| dom.tag_name(c).is_some())
-                    .collect();
-                let Some(pos) = sibs.iter().position(|&c| c == cur) else {
-                    return false;
-                };
-                let Some(next) = sibs[..pos]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|&s| matches_compound(dom, s, &part.1))
-                else {
-                    return false;
-                };
-                cur = next;
-            }
-            Combinator::None => return false,
-        }
-        pending = part.0;
+    if rest.is_empty() {
+        return true;
     }
-    true
+    let parent = dom.nodes[id].parent;
+    let ancestors = || std::iter::successors(parent, |&p| dom.nodes[p].parent);
+    // Element siblings before this one, nearest first.
+    let earlier = || {
+        let siblings = parent.map_or(&[][..], |p| &dom.nodes[p].children);
+        let at = siblings.iter().position(|&c| c == id).unwrap_or(0);
+        let elements = siblings[..at].iter().rev().copied();
+        elements.filter(|&c| dom.tag_name(c).is_some())
+    };
+    match step {
+        Combinator::Descendant => ancestors().any(|a| matches_from(dom, a, rest)),
+        Combinator::Child => parent.is_some_and(|p| matches_from(dom, p, rest)),
+        Combinator::AdjacentSibling => earlier().take(1).any(|s| matches_from(dom, s, rest)),
+        Combinator::GeneralSibling => earlier().any(|s| matches_from(dom, s, rest)),
+        Combinator::None => false,
+    }
 }
 
 fn matches_compound(dom: &DomArena, id: NodeId, c: &CompoundSelector) -> bool {
@@ -778,7 +732,41 @@ pub enum DisplayMode {
     InlineBlock,
     Flex,
     Grid,
+    Table,
+    TableRow,
+    TableCell,
     None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextTransform {
+    None,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+}
+
+impl TextTransform {
+    pub fn apply(self, text: String) -> String {
+        match self {
+            Self::None => text,
+            Self::Uppercase => text.to_uppercase(),
+            Self::Lowercase => text.to_lowercase(),
+            Self::Capitalize => {
+                let mut start = true;
+                let mut out = String::with_capacity(text.len());
+                for c in text.chars() {
+                    if start && c.is_alphanumeric() {
+                        out.extend(c.to_uppercase());
+                    } else {
+                        out.push(c);
+                    }
+                    start = c.is_whitespace();
+                }
+                out
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -788,6 +776,31 @@ pub enum PositionMode {
     Absolute,
     Fixed,
     Sticky,
+}
+
+/// How text treats the spaces and line ends of its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WhiteSpace {
+    #[default]
+    Normal,
+    NoWrap,
+    Pre,
+    PreWrap,
+    PreLine,
+}
+
+impl WhiteSpace {
+    /// A line end in the source ends the line.
+    pub fn keeps_lines(self) -> bool {
+        !matches!(self, Self::Normal | Self::NoWrap)
+    }
+    /// Runs of spaces keep their width.
+    pub fn keeps_spaces(self) -> bool {
+        matches!(self, Self::Pre | Self::PreWrap)
+    }
+    pub fn wraps(self) -> bool {
+        !matches!(self, Self::NoWrap | Self::Pre)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -849,6 +862,8 @@ pub struct ComputedStyle {
     pub line_height: f32,
     pub(crate) height_rule: LineHeight,
     pub text_align: String,
+    pub white_space: WhiteSpace,
+    pub text_transform: TextTransform,
     pub width: LengthVal,
     pub height: LengthVal,
     pub min_width: LengthVal,
@@ -863,6 +878,8 @@ pub struct ComputedStyle {
     pub padding: [f32; 4],
     pub border_width: [f32; 4],
     pub border_color: Rgba,
+    /// Inherited. Cells of a table share their borders and have no gaps.
+    pub border_collapse: bool,
     pub border_radius: f32,
     pub box_shadow: Option<BoxShadow>,
     pub flex_direction: String,
@@ -876,6 +893,7 @@ pub struct ComputedStyle {
     pub justify_self: Option<AlignItems>,
     pub flex_grow: f32,
     pub flex_shrink: f32,
+    pub flex_basis: LengthVal,
     pub gap_row: f32,
     pub gap_col: f32,
     pub grid_cols: Vec<GridTrack>,
@@ -907,6 +925,8 @@ impl Default for ComputedStyle {
             line_height: 20.0,
             height_rule: LineHeight::Normal,
             text_align: "left".into(),
+            white_space: WhiteSpace::Normal,
+            text_transform: TextTransform::None,
             width: LengthVal::Auto,
             height: LengthVal::Auto,
             min_width: LengthVal::Auto,
@@ -921,6 +941,7 @@ impl Default for ComputedStyle {
             padding: [0.0; 4],
             border_width: [0.0; 4],
             border_color: Rgba::TRANSPARENT,
+            border_collapse: false,
             border_radius: 0.0,
             box_shadow: None,
             flex_direction: "row".into(),
@@ -934,6 +955,7 @@ impl Default for ComputedStyle {
             justify_self: None,
             flex_grow: 0.0,
             flex_shrink: 1.0,
+            flex_basis: LengthVal::Auto,
             gap_row: 0.0,
             gap_col: 0.0,
             grid_cols: Vec::new(),
@@ -1008,6 +1030,22 @@ pub fn ua_defaults(tag: &str, style: &mut ComputedStyle) {
             style.min_height = LengthVal::Px(26.0);
             style.font_size = 13.0;
         }
+        "table" => {
+            style.display = DisplayMode::Table;
+            style.border_box = true;
+        }
+        "tr" => style.display = DisplayMode::TableRow,
+        "td" | "th" => {
+            style.display = DisplayMode::TableCell;
+            style.padding = [1.0; 4];
+            if tag == "th" {
+                style.font_weight = 700;
+                style.text_align = "center".into();
+            }
+        }
+        "col" | "colgroup" => style.display = DisplayMode::None,
+        "pre" => style.white_space = WhiteSpace::Pre,
+        "textarea" => style.white_space = WhiteSpace::PreWrap,
         "span" | "a" | "strong" | "em" | "code" | "label" => {
             style.display = DisplayMode::Inline;
             if tag == "strong" {
@@ -1042,6 +1080,9 @@ pub fn resolve_style(
         line_height: parent.line_height,
         height_rule: parent.height_rule,
         text_align: parent.text_align.clone(),
+        white_space: parent.white_space,
+        text_transform: parent.text_transform,
+        border_collapse: parent.border_collapse,
         visibility_visible: parent.visibility_visible,
         pointer_events: parent.pointer_events,
         disabled: parent.disabled
@@ -1179,7 +1220,9 @@ pub fn resolve_style(
             "inset-block-start" => &["top"],
             "inset-block-end" => &["bottom"],
             "background" => &["background-color"],
-            "border" => &["border-width", "border-color"],
+            "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+                &["border-width", "border-color"]
+            }
             "font" => &["font-size", "font-family", "font-weight", "line-height"],
             "gap" => &["row-gap", "column-gap"],
             "color"
@@ -1298,6 +1341,8 @@ fn apply_declaration(
             }
             "color" => s.color = parent.color,
             "text-align" => s.text_align.clone_from(&parent.text_align),
+            "white-space" => s.white_space = parent.white_space,
+            "text-transform" => s.text_transform = parent.text_transform,
             _ => {}
         }
         return;
@@ -1316,6 +1361,9 @@ fn apply_declaration(
                 "grid" | "inline-grid" => DisplayMode::Grid,
                 "inline" => DisplayMode::Inline,
                 "inline-block" => DisplayMode::InlineBlock,
+                "table" | "inline-table" => DisplayMode::Table,
+                "table-row" => DisplayMode::TableRow,
+                "table-cell" => DisplayMode::TableCell,
                 _ => DisplayMode::Block,
             };
         }
@@ -1397,6 +1445,24 @@ fn apply_declaration(
         }
         "line-height" => apply_line_height(s, &lower, vw, vh),
         "text-align" => s.text_align = lower,
+        "text-transform" => {
+            s.text_transform = match lower.as_str() {
+                "uppercase" => TextTransform::Uppercase,
+                "lowercase" => TextTransform::Lowercase,
+                "capitalize" => TextTransform::Capitalize,
+                _ => TextTransform::None,
+            };
+        }
+        "white-space" => {
+            s.white_space = match lower.as_str() {
+                "normal" | "initial" => WhiteSpace::Normal,
+                "nowrap" => WhiteSpace::NoWrap,
+                "pre" => WhiteSpace::Pre,
+                "pre-wrap" | "break-spaces" => WhiteSpace::PreWrap,
+                "pre-line" => WhiteSpace::PreLine,
+                _ => s.white_space,
+            }
+        }
         "width" => s.width = parse_length(v, s.font_size, vw, vh),
         "height" => s.height = parse_length(v, s.font_size, vw, vh),
         "min-width" => s.min_width = parse_length(v, s.font_size, vw, vh),
@@ -1453,19 +1519,51 @@ fn apply_declaration(
                 s.padding[3] = p;
             }
         }
-        "border" => {
-            if lower == "none" || lower == "0" {
-                s.border_width = [0.0; 4];
-            } else {
-                for tok in v.split_whitespace() {
-                    if let Some(w) = parse_px(tok, s.font_size, vw, vh) {
-                        s.border_width = [w; 4];
-                    } else if let Some(c) = parse_color(tok) {
-                        s.border_color = c;
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            // A border needs a style. Without a width it is `medium`, and without a colour
+            // it takes the text colour.
+            // ponytail: one colour for all four sides. Per-side colours if pages need them.
+            let (mut width, mut drawn, mut color) = (3.0, false, s.color);
+            for tok in split_top_level_space(&lower) {
+                if let Some(w) = border_px(&tok, s.font_size, vw, vh) {
+                    width = w;
+                } else if let Some(c) = parse_color(&tok) {
+                    color = c;
+                } else {
+                    drawn |= !matches!(tok.as_str(), "none" | "hidden");
+                }
+            }
+            for &side in border_sides(prop) {
+                s.border_width[side] = if drawn { width } else { 0.0 };
+            }
+            if drawn {
+                s.border_color = color;
+            }
+        }
+        "border-style"
+        | "border-top-style"
+        | "border-right-style"
+        | "border-bottom-style"
+        | "border-left-style" => {
+            // ponytail: the style is not stored. `none` clears the width and any other
+            // style gives a missing width `medium`, so `border:0; border-style:solid` is wrong.
+            for &side in border_sides(prop) {
+                if matches!(lower.as_str(), "none" | "hidden") {
+                    s.border_width[side] = 0.0;
+                } else if s.border_width[side] == 0.0 {
+                    s.border_width[side] = 3.0;
+                    if s.border_color.a == 0 {
+                        s.border_color = s.color;
                     }
                 }
             }
         }
+        "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
+            if let Some(w) = border_px(&lower, s.font_size, vw, vh) {
+                s.border_width[border_sides(prop)[0]] = w;
+            }
+        }
+        "border-collapse" => s.border_collapse = lower == "collapse",
         "border-width" => s.border_width = parse_box_px(v, s.font_size, vw, vh),
         "border-color" => {
             if let Some(c) = parse_color(v) {
@@ -1548,10 +1646,42 @@ fn apply_declaration(
                 s.flex_shrink = n.max(0.0);
             }
         }
-        "flex" => {
-            if let Some(grow) = number(&lower) {
-                s.flex_grow = grow.max(0.0);
+        "flex-basis" => {
+            if let Some(basis) = flex_basis(&lower, s.font_size, vw, vh) {
+                s.flex_basis = basis;
             }
+        }
+        "flex-flow" => {
+            for word in lower.split_ascii_whitespace() {
+                if word.contains("wrap") {
+                    s.flex_wrap = word.into();
+                } else {
+                    s.flex_direction = word.into();
+                }
+            }
+        }
+        "flex" => {
+            // Up to two numbers, grow then shrink, and a basis. Left out they are 1, 1 and 0.
+            let words = match lower.as_str() {
+                "none" => "0 0 auto",
+                "auto" => "1 1 auto",
+                "initial" => "0 1 auto",
+                other => other,
+            };
+            let (mut factors, mut basis) = (Vec::new(), None);
+            for word in &split_top_level_space(words) {
+                match number(word).filter(|n| *n >= 0.0) {
+                    Some(n) if factors.len() < 2 && basis.is_none() => factors.push(n),
+                    _ if basis.is_none() => basis = flex_basis(word, s.font_size, vw, vh),
+                    _ => return,
+                }
+                if factors.is_empty() && basis.is_none() {
+                    return;
+                }
+            }
+            s.flex_grow = factors.first().copied().unwrap_or(1.0);
+            s.flex_shrink = factors.get(1).copied().unwrap_or(1.0);
+            s.flex_basis = basis.unwrap_or(LengthVal::Px(0.0));
         }
         "gap" => {
             let parts: Vec<f32> = split_top_level_space(v)
@@ -1635,6 +1765,12 @@ fn apply_font_shorthand(s: &mut ComputedStyle, v: &str, parent_fs: f32, vw: f32,
     }
 }
 
+/// A flex basis: `auto`, or a length or percentage.
+fn flex_basis(word: &str, fs: f32, vw: f32, vh: f32) -> Option<LengthVal> {
+    let length = parse_length(word, fs, vw, vh);
+    (length != LengthVal::Auto || matches!(word, "auto" | "content")).then_some(length)
+}
+
 fn number(input: &str) -> Option<f32> {
     input.parse::<f32>().ok().filter(|v| v.abs() <= 1_000_000.0)
 }
@@ -1698,6 +1834,26 @@ fn parse_box_lengths(raw: &str, fs: f32, vw: f32, vh: f32) -> [LengthVal; 4] {
         3 => [v[0], v[1], v[2], v[1]],
         4.. => [v[0], v[1], v[2], v[3]],
         _ => [LengthVal::Px(0.0); 4],
+    }
+}
+
+/// The sides, in top, right, bottom, left order, that a `border` property names.
+fn border_sides(prop: &str) -> &'static [usize] {
+    match prop.split('-').nth(1) {
+        Some("top") => &[0],
+        Some("right") => &[1],
+        Some("bottom") => &[2],
+        Some("left") => &[3],
+        _ => &[0, 1, 2, 3],
+    }
+}
+
+fn border_px(token: &str, fs: f32, vw: f32, vh: f32) -> Option<f32> {
+    match token {
+        "thin" => Some(1.0),
+        "medium" => Some(3.0),
+        "thick" => Some(5.0),
+        _ => parse_px(token, fs, vw, vh),
     }
 }
 

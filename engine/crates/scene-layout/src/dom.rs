@@ -209,8 +209,29 @@ impl DomArena {
     }
 
     fn clear_children(&mut self, parent: NodeId) {
+        let removed = self.detach_children(parent);
+        self.free(removed);
+    }
+
+    /// Take a node's children off it without freeing them, so they can be put back elsewhere.
+    pub fn detach_children(&mut self, parent: NodeId) -> Vec<NodeId> {
         self.keys.take();
-        let mut removed = std::mem::take(&mut self.nodes[parent].children);
+        let removed = std::mem::take(&mut self.nodes[parent].children);
+        for &id in &removed {
+            self.nodes[id].parent = None;
+        }
+        removed
+    }
+
+    /// Free a detached node and everything below it. Its ID can then be given to a new node.
+    pub fn discard(&mut self, id: NodeId) {
+        let node = &self.nodes[id];
+        if node.parent.is_none() && !matches!(node.kind, NodeKind::Document) {
+            self.free(vec![id]);
+        }
+    }
+
+    fn free(&mut self, mut removed: Vec<NodeId>) {
         while let Some(id) = removed.pop() {
             let node = &mut self.nodes[id];
             removed.extend(std::mem::take(&mut node.children));
@@ -284,6 +305,20 @@ impl DomArena {
         self.append_child(dst_parent, new_id);
         for &c in &n.children {
             self.import_subtree(src, c, new_id);
+        }
+    }
+
+    /// The whole document is within the node and depth limits.
+    pub fn check(&self) -> Result<(), &'static str> {
+        self.check_tree(self.doc_id, 0).map(drop)
+    }
+
+    pub fn set_attrs(&mut self, id: NodeId, new: BTreeMap<String, String>) {
+        if let NodeKind::Element { attrs, .. } = &mut self.nodes[id].kind {
+            if *attrs != new {
+                *attrs = new;
+                self.keys.take();
+            }
         }
     }
 

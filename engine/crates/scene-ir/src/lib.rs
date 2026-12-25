@@ -11,11 +11,18 @@ pub fn resolve_macos_font_name(family: &str, weight: u16) -> String {
     let bold = weight >= 600;
     match fam.as_str() {
         "system-ui" | "-apple-system" | "sf pro" | "sf pro text" | "" => {
-            if bold {
-                ".AppleSystemUIFontBold".into()
-            } else {
-                ".AppleSystemUIFont".into()
-            }
+            let face = match weight {
+                0..=149 => "UltraLight",
+                150..=249 => "Thin",
+                250..=349 => "Light",
+                350..=449 => "",
+                450..=549 => "Medium",
+                550..=649 => "Demi",
+                650..=749 => "Bold",
+                750..=849 => "Heavy",
+                _ => "Black",
+            };
+            format!(".AppleSystemUIFont{face}")
         }
         "monospace" | "ui-monospace" | "jetbrains mono" | "sf mono" => {
             if bold {

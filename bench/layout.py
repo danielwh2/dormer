@@ -77,6 +77,7 @@ MEASURE = """(() => {
     scrollTo(0, SCROLL);
     const boxes = {};
     for (const el of document.querySelectorAll('[id]')) {
+        if (!el.getClientRects().length) continue;  // display:none, such as a template
         const {x,y,width:w,height:h} = el.getBoundingClientRect();
         boxes[el.id] = {x,y,w,h};
     }
@@ -90,6 +91,12 @@ def fixtures():
                      'font:16px/20px system-ui}' + css + '</style>' + body)
     ids = iter(range(60))
     yield 'dashboard', re.sub('<article>', lambda _: f'<article id=card{next(ids)}>', PAGE)
+
+
+def pages():
+    """Ordinary hand-written pages: indented source, a normal head, and scripts that build part of the page."""
+    for path in sorted((Path(__file__).parent/'pages').glob('*.html')):
+        yield 'page-'+path.stem, path.read_text()
 
 
 def compare(call, chrome, root, name, html):
@@ -195,7 +202,7 @@ def run(chrome_type):
             chrome.cdp('Emulation.setDeviceMetricsOverride', width=800, height=450, deviceScaleFactor=2, mobile=False)
             call = binding()
             results = {name:compare(call, chrome, Path(directory).resolve(), name, html)
-                       for name,html in fixtures()}
+                       for name,html in [*fixtures(), *pages()]}
             assert all(max(r['wk'],r['chromium'])<=1 for r in results.values()), results
             return results
 

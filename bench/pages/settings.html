@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Settings</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 20px;
+      color: #1f2328;
+    }
+    .layout {
+      display: flex;
+      min-height: 100vh;
+    }
+    .sidebar {
+      width: 220px;
+      padding: 20px 12px;
+      border-right: 1px solid #d8dee4;
+      background: #f6f8fa;
+    }
+    .sidebar h2 {
+      margin: 0 8px 12px;
+      font-size: 12px;
+      line-height: 16px;
+      text-transform: uppercase;
+      color: #59636e;
+    }
+    .sidebar a {
+      display: block;
+      padding: 6px 8px;
+      border-radius: 6px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .sidebar a.current {
+      background: #e7ecf0;
+      font-weight: 600;
+    }
+    .content {
+      flex: 1;
+      padding: 24px 32px;
+    }
+    .content h1 {
+      margin: 0 0 20px;
+      font-size: 24px;
+      line-height: 32px;
+    }
+    .group {
+      max-width: 560px;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+    }
+    .setting {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+    }
+    .setting + .setting {
+      border-top: 1px solid #d0d7de;
+    }
+    .setting strong {
+      display: block;
+    }
+    .setting span {
+      display: block;
+      color: #59636e;
+    }
+    .switch {
+      flex: none;
+      width: 36px;
+      height: 20px;
+      border-radius: 10px;
+      background: #afb8c1;
+    }
+    .switch.on {
+      background: #1f883d;
+    }
+    .save {
+      margin-top: 20px;
+      height: 32px;
+      padding: 0 14px;
+      font: inherit;
+      font-weight: 600;
+      border: 1px solid #1a7f37;
+      border-radius: 6px;
+      background: #1f883d;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="layout" id="layout">
+    <aside class="sidebar" id="sidebar">
+      <h2 id="sidebar-title">Account</h2>
+      <a href="#profile" id="nav-profile">Profile</a>
+      <a href="#notifications" class="current" id="nav-notifications">Notifications</a>
+      <a href="#billing" id="nav-billing">Billing</a>
+      <a href="#security" id="nav-security">Security</a>
+    </aside>
+    <main class="content" id="content">
+      <h1 id="title">Notifications</h1>
+      <div class="group" id="group">
+        <div class="setting" id="setting-email">
+          <div id="text-email">
+            <strong>Email me about replies</strong>
+            <span>One message per thread, at most once an hour.</span>
+          </div>
+          <div class="switch on" id="switch-email"></div>
+        </div>
+        <div class="setting" id="setting-digest">
+          <div id="text-digest">
+            <strong>Weekly digest</strong>
+            <span>A summary every Monday morning.</span>
+          </div>
+          <div class="switch" id="switch-digest"></div>
+        </div>
+        <div class="setting" id="setting-mobile">
+          <div id="text-mobile">
+            <strong>Mobile alerts</strong>
+            <span>Only for mentions and direct messages.</span>
+          </div>
+          <div class="switch on" id="switch-mobile"></div>
+        </div>
+      </div>
+      <button class="save" id="save">Save changes</button>
+    </main>
+  </div>
+</body>
+</html>

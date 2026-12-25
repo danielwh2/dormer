@@ -73,6 +73,34 @@ fn resolve(base: &str, reference: &str) -> Result<String, String> {
     Ok(format!("{ORIGIN}{}", parts.join("/")))
 }
 
+/// Whether a `unicode-range` takes in plain Latin letters. One face is kept per family, so a
+/// subset for another script must not stand in for it.
+fn covers_latin(ranges: &str) -> bool {
+    let mut parsed = false;
+    for range in ranges.split(',') {
+        let Some(hex) = range.trim().strip_prefix(['U', 'u']) else {
+            continue;
+        };
+        let hex = hex.trim_start_matches('+');
+        let (low, high) = match hex.split_once('-') {
+            Some((low, high)) => (low.to_owned(), high.to_owned()),
+            None => (hex.replace('?', "0"), hex.replace('?', "F")),
+        };
+        let ends = (
+            u32::from_str_radix(&low, 16),
+            u32::from_str_radix(&high, 16),
+        );
+        if let (Ok(low), Ok(high)) = ends {
+            if (low..=high).contains(&('a' as u32)) {
+                return true;
+            }
+            parsed = true;
+        }
+    }
+    // A range nobody can read limits nothing.
+    !parsed
+}
+
 pub fn read_file(root: &File, relative: &str) -> Result<Vec<u8>, String> {
     let file = open_beneath(
         root.try_clone().map_err(|e| e.to_string())?,
@@ -209,6 +237,17 @@ impl Assets {
         Ok(immediate)
     }
 
+    /// The address of each stylesheet link, in document order.
+    pub fn sheet_links(dom: &DomArena) -> impl Iterator<Item = &String> {
+        dom.collect_tags("link").into_iter().filter_map(|id| {
+            let attrs = dom.attrs(id)?;
+            let mut rel = attrs.get("rel")?.split_ascii_whitespace();
+            attrs
+                .get("href")
+                .filter(|_| rel.any(|v| v.eq_ignore_ascii_case("stylesheet")))
+        })
+    }
+
     pub fn styles(
         &mut self,
         dom: &mut DomArena,
@@ -217,18 +256,11 @@ impl Assets {
     ) -> Result<Vec<(String, String)>, String> {
         let mut sheets = Vec::new();
         let mut total = 0;
-        for id in dom.collect_tags("link") {
-            if !dom.attr(id, "rel").is_some_and(|s| {
-                s.split_ascii_whitespace()
-                    .any(|v| v.eq_ignore_ascii_case("stylesheet"))
-            }) {
-                continue;
-            }
-            let Some(href) = dom.attr(id, "href").map(str::to_owned) else {
-                continue;
-            };
-            let url = resolve(base, &href)?;
-            let bytes = self.get(root, &url)?;
+        for href in Self::sheet_links(dom).cloned().collect::<Vec<_>>() {
+            let bytes = resolve(base, &href)
+                .and_then(|url| Ok((self.get(root, &url)?, url)))
+                .map_err(|e| format!("{href}: {e}"));
+            let (bytes, url) = bytes?;
             total += bytes.len();
             if total > MAX_DOCUMENT_BYTES as usize {
                 return Err("CSS budget exceeded".into());
@@ -290,7 +322,7 @@ impl Assets {
             {
                 continue;
             }
-            if value("unicode-range").is_some_and(|r| !r.to_ascii_lowercase().contains("u+0")) {
+            if value("unicode-range").is_some_and(|ranges| !covers_latin(ranges)) {
                 continue;
             }
             let mut input = Parser::new(src);
@@ -400,5 +432,38 @@ mod tests {
             "kit://app/page/app.js"
         );
         assert_eq!(resolve(base, "/app.js").unwrap(), "kit://app/app.js");
+    }
+
+    #[test]
+    fn a_font_face_counts_only_when_its_range_has_latin_letters() {
+        // The subsets a hosted font is split into.
+        for (ranges, latin) in [
+            (
+                "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+2000-206F, U+FEFF, U+FFFD",
+                true,
+            ),
+            (
+                "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+1E00-1E9F, U+A720-A7FF",
+                false,
+            ),
+            (
+                "U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F",
+                false,
+            ),
+            (
+                "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116",
+                false,
+            ),
+            ("U+0370-0377, U+037A-037F, U+0384-038A", false),
+            ("u+0-7f", true),
+            ("U+00??", true),
+            ("U+4??", false),
+            ("U+61", true),
+            ("U+0041-005A", false),
+            ("nonsense", true),
+            ("", true),
+        ] {
+            assert_eq!(covers_latin(ranges), latin, "{ranges}");
+        }
     }
 }

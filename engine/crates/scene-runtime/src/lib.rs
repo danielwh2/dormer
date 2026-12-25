@@ -1,4 +1,6 @@
 mod assets;
+#[cfg(test)]
+mod page_tests;
 use assets::{Assets, Script};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -51,6 +53,7 @@ struct SceneTab {
     history: Vec<String>,
     history_idx: usize,
     start: DocumentStart,
+    sheets: Arc<[(String, String)]>,
     dom: Arc<DomArena>,
     by_key: HashMap<String, NodeId>,
     transitions: TransitionState,
@@ -90,26 +93,35 @@ fn json_children(dom: &DomArena, id: NodeId) -> Value {
         .collect()
 }
 
-/// Build a script's tree under `parent`: text, or [tag, attributes, children] items, unparsed
-/// markup, or the ID of an element in `dom` whose text is still there.
-fn build_children(
-    dom: &DomArena,
-    out: &mut DomArena,
+/// Give `parent` the children a script describes: text, or [tag, attributes, children, node ID].
+/// An element the engine already holds is moved rather than rebuilt, so it stays the same node
+/// for transitions. Children are a list, unparsed markup, or a number for "as they are now".
+fn set_children(
+    dom: &mut DomArena,
     parent: NodeId,
     children: &Value,
+    depth: usize,
+    orphans: &mut Vec<NodeId>,
 ) -> Result<(), &'static str> {
     const INVALID: &str = "Invalid script tree";
-    if let Some(markup) = children.as_str() {
-        let part = DomArena::parse_fragment_html(markup, out.tag_name(parent).ok_or(INVALID)?)?;
-        let root = part.find_first_tag("html").ok_or(INVALID)?;
-        for &child in &part.nodes[root].children {
-            out.import_subtree(&part, child, parent);
+    if depth > 64 {
+        return Err("DOM depth or node limit exceeded");
+    }
+    if let Some(held) = children.as_u64().map(|id| id as usize) {
+        if held != parent {
+            let text = dom.create_text(&dom.text_content(held));
+            dom.append_child(parent, text);
         }
         return Ok(());
     }
-    if let Some(id) = children.as_u64() {
-        let text = out.create_text(&dom.text_content(id as usize));
-        out.append_child(parent, text);
+    // Old children are freed when the whole commit is in. A later change may still claim them.
+    orphans.extend(dom.detach_children(parent));
+    if let Some(markup) = children.as_str() {
+        let part = DomArena::parse_fragment_html(markup, dom.tag_name(parent).ok_or(INVALID)?)?;
+        let root = part.find_first_tag("html").ok_or(INVALID)?;
+        for &child in &part.nodes[root].children {
+            dom.import_subtree(&part, child, parent);
+        }
         return Ok(());
     }
     let mut run = String::new();
@@ -125,8 +137,8 @@ fn build_children(
             continue;
         }
         if !run.is_empty() {
-            let text = out.create_text(&std::mem::take(&mut run));
-            out.append_child(parent, text);
+            let text = dom.create_text(&std::mem::take(&mut run));
+            dom.append_child(parent, text);
         }
         if child.is_null() {
             break;
@@ -137,9 +149,22 @@ fn build_children(
             .iter()
             .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
             .collect();
-        let id = out.create_element(tag, attrs);
-        out.append_child(parent, id);
-        build_children(dom, out, id, &child[2])?;
+        let known = child[3].as_u64().map(|id| id as usize).filter(|&id| {
+            let mut above = Some(parent);
+            while above.is_some_and(|a| a != id) {
+                above = dom.nodes[above.unwrap()].parent;
+            }
+            dom.tag_name(id) == Some(tag) && above.is_none()
+        });
+        let id = match known {
+            Some(id) => {
+                dom.set_attrs(id, attrs);
+                id
+            }
+            None => dom.create_element(tag, attrs),
+        };
+        dom.append_child(parent, id);
+        set_children(dom, id, &child[2], depth + 1, orphans)?;
     }
     Ok(())
 }
@@ -168,6 +193,7 @@ impl SceneTab {
             history: vec![url.into()],
             history_idx: 0,
             dom: Arc::clone(&start.dom),
+            sheets: Arc::clone(&start.sheets),
             by_key: HashMap::new(),
             transitions: start.transitions.clone(),
             viewport: frame.viewport,
@@ -194,7 +220,15 @@ impl SceneTab {
         tab.index_dom();
         let began = Instant::now();
         let scripts = Arc::clone(&tab.start.scripts);
-        for script in scripts.iter() {
+        // A page with scripts hears DOMContentLoaded and load once they have all run.
+        let event = |done: u8| Script {
+            url: url.into(),
+            source: format!("__dormerLoad({done})").into(),
+            module: false,
+        };
+        let around = (!scripts.is_empty()).then(|| [event(0), event(1)]);
+        let (before, after) = (around.iter().map(|a| &a[0]), around.iter().map(|a| &a[1]));
+        for script in before.chain(scripts.iter()).chain(after) {
             if began.elapsed() > Duration::from_secs(2) {
                 return Err("Script budget exceeded".into());
             }
@@ -324,7 +358,7 @@ impl SceneTab {
         let frame = Arc::new(build_scene_with_transitions(
             LayoutInput {
                 dom: &self.dom,
-                extra_css: &self.start.sheets,
+                extra_css: &self.sheets,
                 tab_id: &self.tab_id,
                 scene_id,
                 frame_seq: self.frame_seq,
@@ -350,22 +384,8 @@ impl SceneTab {
         if out.ops.len() > 4096 {
             return Err("DOM mutation limit exceeded".into());
         }
-        // Build every tree first. A moved style's text sits in a parent that an earlier change clears.
-        let mut trees = Vec::with_capacity(out.ops.len());
+        let mut orphans = Vec::new();
         for op in &out.ops {
-            let parent = self.by_key.get(op["key"].as_str().unwrap_or(""));
-            let tag = parent.and_then(|&id| self.dom.tag_name(id));
-            trees.push(match tag.filter(|_| op["op"] == "set_children") {
-                Some(tag) => {
-                    let mut tree = DomArena::new();
-                    let root = tree.create_element(tag, BTreeMap::new());
-                    build_children(&self.dom, &mut tree, root, &op["value"])?;
-                    Some((tree, root))
-                }
-                None => None,
-            });
-        }
-        for (op, tree) in out.ops.iter().zip(trees) {
             let kind = op["op"].as_str().unwrap_or("");
             let value = op["value"].as_str().unwrap_or("");
             if kind == "history" {
@@ -375,43 +395,35 @@ impl SceneTab {
                 self.visible_url = value.to_owned();
                 continue;
             }
-            let dom = Arc::make_mut(&mut self.dom);
-            if kind == "set_title" {
-                if let Some(head) = dom.find_first_tag("head") {
-                    let id = dom.find_first_tag("title").unwrap_or_else(|| {
-                        let title = dom.create_element("title", BTreeMap::new());
-                        dom.append_child(head, title);
-                        title
-                    });
-                    dom.set_text_content(id, value);
-                }
-                continue;
-            }
+            // Keys were read before this commit. A node moved by it keeps its ID until the end.
             let Some(&id) = self.by_key.get(op["key"].as_str().unwrap_or("")) else {
                 continue;
             };
+            let dom = Arc::make_mut(&mut self.dom);
             if dom.tag_name(id).is_none() {
                 continue;
             }
             match kind {
-                "set_text" => dom.set_text_content(id, value),
-                "set_children" => {
-                    let (tree, root) = tree.ok_or("Invalid fragment parent")?;
-                    dom.replace_children(id, &tree, root)?;
-                }
+                "set_text" => set_children(dom, id, &json!([value]), 0, &mut orphans)?,
+                "set_children" => set_children(dom, id, &op["value"], 0, &mut orphans)?,
                 "set_style" => dom.set_style_prop(id, op["prop"].as_str().unwrap_or(""), value),
                 "remove_attr" => dom.remove_attr(id, op["name"].as_str().unwrap_or("")),
                 "set_attr" => dom.set_attr(id, op["name"].as_str().unwrap_or(""), value),
                 _ => {}
             }
-            if matches!(kind, "set_children" | "set_text") {
-                self.by_key.retain(|_, id| dom.tag_name(*id).is_some());
-            }
         }
+        let dom = Arc::make_mut(&mut self.dom);
+        for id in orphans {
+            dom.discard(id);
+        }
+        dom.check()?;
         if let Some(root) = self.local_root.as_deref() {
-            self.assets
-                .borrow_mut()
-                .images(Arc::make_mut(&mut self.dom), root, &self.url)?;
+            let mut assets = self.assets.borrow_mut();
+            assets.images(dom, root, &self.url)?;
+            // A link the script added, removed or pointed elsewhere changes the sheets in use.
+            if !Assets::sheet_links(dom).eq(self.sheets.iter().map(|sheet| &sheet.0)) {
+                self.sheets = assets.styles(dom, root, &self.url)?.into();
+            }
         }
         self.index_dom();
         Ok(true)

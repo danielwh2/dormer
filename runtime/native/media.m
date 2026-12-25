@@ -106,14 +106,16 @@ static int LengthPrefix(CMVideoFormatDescriptionRef format, BOOL hevc) {
     return status || prefix<1 || prefix>4 ? 0 : prefix;
 }
 
-// HDR needs tone mapping and interlaced video needs both fields. The image generator does both.
+// HDR needs tone mapping, interlaced video needs both fields and 10-bit video needs a deep
+// image. The image generator does all three.
 static BOOL Plain(CMVideoFormatDescriptionRef format, CGSize natural) {
     FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
     CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
     NSString *transfer = (__bridge NSString *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_TransferFunction);
     NSNumber *fields = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_FieldCount);
+    NSNumber *bits = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_BitsPerComponent);
     return (codec == kCMVideoCodecType_H264 || codec == kCMVideoCodecType_HEVC) &&
-        size.width == natural.width && size.height == natural.height && fields.intValue < 2 &&
+        size.width == natural.width && size.height == natural.height && fields.intValue < 2 && bits.intValue <= 8 &&
         ![transfer isEqual:(__bridge NSString *)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ] &&
         ![transfer isEqual:(__bridge NSString *)kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG];
 }
@@ -263,11 +265,21 @@ static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize di
     size_t tile = h + (count>1 ? 22 : 0);
     if (w*columns*tile*rows > 32000000) return Failure(@"Sheet exceeds 32 megapixels");
     NSMutableArray<NSValue *> *times = [NSMutableArray array];
+    // A frame number means the middle of that frame, in the track's own exact frame length.
+    // The rounded rate alone puts frame n of a 23.976 fps clip just inside frame n-1.
+    CMTime length = video.minFrameDuration;
+    if (!CMTIME_IS_NUMERIC(length) || length.value <= 0 || fabs(1/CMTimeGetSeconds(length)-fps) > fps/100)
+        length = CMTimeMakeWithSeconds(1/(double)fps,600000);
     for (NSUInteger i=0; i<count; i++) {
         double second = selected ? [selected[i] doubleValue] : duration*(i+0.5)/count;
-        if (args[@"frames"]) second /= fps;
+        CMTime time = CMTimeMakeWithSeconds(second,600000);
+        if (args[@"frames"]) {
+            if (!isfinite(second) || second < 0 || second > 1e7) return Failure(@"Frame outside clip");
+            time = CMTimeMultiplyByRatio(length,(int32_t)(2*llround(second)+1),2);
+            second = CMTimeGetSeconds(time);
+        }
         if (!isfinite(second) || second < 0 || second >= duration) return Failure(@"Frame outside clip");
-        [times addObject:[NSValue valueWithCMTime:CMTimeMakeWithSeconds(second,600000)]];
+        [times addObject:[NSValue valueWithCMTime:time]];
     }
     NSMutableArray<NSNumber *> *actual = [NSMutableArray array];
     NSDictionary<NSNumber *,id> *images = DecodeFrames(asset,video,times,w,h,actual);

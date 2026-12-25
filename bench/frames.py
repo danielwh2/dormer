@@ -91,7 +91,7 @@ class Lines:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clips', type=Path, help='keep the test clips here')
-    parser.add_argument('--trials', type=int, default=7)
+    parser.add_argument('--trials', type=int, default=5)
     parser.add_argument('--json', type=Path)
     args = parser.parse_args()
     rows = []

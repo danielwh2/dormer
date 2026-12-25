@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Weekly report</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 20px;
+      color: #1f2328;
+    }
+    h1 {
+      margin: 0 0 16px;
+      font-size: 22px;
+      line-height: 28px;
+    }
+    .stats {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .stat {
+      flex: 1;
+      padding: 16px;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+    }
+    .stat .label {
+      color: #59636e;
+    }
+    .stat .value {
+      font-size: 28px;
+      line-height: 36px;
+      font-weight: 700;
+    }
+    .chart {
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .chart h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      line-height: 24px;
+    }
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .bar-label {
+      width: 80px;
+    }
+    .bar-track {
+      flex: 1;
+      height: 12px;
+      border-radius: 6px;
+      background: #eaeef2;
+    }
+    .bar {
+      height: 12px;
+      border-radius: 6px;
+      background: #0969da;
+    }
+    .bar-value {
+      width: 48px;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <h1 id="title">Weekly report</h1>
+  <div class="stats" id="stats"></div>
+  <section class="chart" id="chart">
+    <h2 id="chart-title">Visits by day</h2>
+    <div id="bars"></div>
+  </section>
+
+  <template id="stat-template">
+    <div class="stat">
+      <div class="label"></div>
+      <div class="value"></div>
+    </div>
+  </template>
+
+  <script>
+    const stats = [
+      { id: 'visits', label: 'Visits', value: 18420 },
+      { id: 'signups', label: 'Sign-ups', value: 312 },
+      { id: 'revenue', label: 'Revenue', value: 9640 },
+    ];
+    const days = [
+      ['Mon', 2100], ['Tue', 2650], ['Wed', 3120], ['Thu', 2980], ['Fri', 3400],
+    ];
+
+    const statsRoot = document.querySelector('#stats');
+    for (const stat of stats) {
+      statsRoot.insertAdjacentHTML('beforeend', `
+        <div class="stat" id="stat-${stat.id}">
+          <div class="label" id="label-${stat.id}">${stat.label}</div>
+          <div class="value" id="value-${stat.id}">${stat.value.toLocaleString('en-US')}</div>
+        </div>
+      `);
+    }
+
+    const most = Math.max(...days.map(([, visits]) => visits));
+    const bars = document.querySelector('#bars');
+    bars.innerHTML = days.map(([day, visits]) => `
+      <div class="bar-row" id="row-${day}">
+        <span class="bar-label" id="day-${day}">${day}</span>
+        <div class="bar-track" id="track-${day}"><div class="bar" id="bar-${day}"></div></div>
+        <span class="bar-value" id="visits-${day}">${visits}</span>
+      </div>
+    `).join('');
+
+    bars.querySelectorAll('.bar').forEach((bar, index) => {
+      bar.style.width = Math.round(days[index][1] / most * 100) + '%';
+    });
+    bars.lastElementChild.style.marginBottom = '0';
+    document.title = `Weekly report (${days.length} days)`;
+  </script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Create your account</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 40px 16px;
+      font-family: system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.4;
+      background: #f6f8fa;
+      color: #1f2328;
+    }
+    .card {
+      max-width: 420px;
+      margin: 0 auto;
+      padding: 24px;
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      line-height: 28px;
+    }
+    .lead {
+      margin: 0 0 20px;
+      color: #59636e;
+    }
+    .field {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    input[type="text"],
+    input[type="email"],
+    input[type="password"],
+    select,
+    textarea {
+      display: block;
+      width: 100%;
+      height: 38px;
+      padding: 8px 10px;
+      font: inherit;
+      border: 1px solid #afb8c1;
+      border-radius: 6px;
+      background: #fff;
+    }
+    textarea {
+      height: 84px;
+      resize: vertical;
+    }
+    .hint {
+      margin: 6px 0 0;
+      font-size: 13px;
+      color: #59636e;
+    }
+    .row {
+      display: flex;
+      gap: 12px;
+    }
+    .row .field {
+      flex: 1;
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 24px;
+    }
+    button {
+      height: 36px;
+      padding: 0 16px;
+      font: inherit;
+      font-weight: 600;
+      border: 1px solid #afb8c1;
+      border-radius: 6px;
+      background: #f6f8fa;
+    }
+    button.primary {
+      border-color: #1a7f37;
+      background: #1f883d;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <form class="card" id="form">
+    <h1 id="title">Create your account</h1>
+    <p class="lead" id="lead">It takes about a minute.</p>
+
+    <div class="row" id="names">
+      <div class="field" id="field-first">
+        <label for="first" id="label-first">First name</label>
+        <input type="text" id="first" name="first">
+      </div>
+      <div class="field" id="field-last">
+        <label for="last" id="label-last">Last name</label>
+        <input type="text" id="last" name="last">
+      </div>
+    </div>
+
+    <div class="field" id="field-email">
+      <label for="email" id="label-email">Email</label>
+      <input type="email" id="email" name="email" placeholder="you@example.com">
+      <p class="hint" id="hint-email">We only use it to sign you in.</p>
+    </div>
+
+    <div class="field" id="field-password">
+      <label for="password" id="label-password">Password</label>
+      <input type="password" id="password" name="password">
+    </div>
+
+    <div class="field" id="field-team">
+      <label for="team" id="label-team">Team size</label>
+      <select id="team" name="team">
+        <option>Just me</option>
+        <option>2 to 10</option>
+        <option>More than 10</option>
+      </select>
+    </div>
+
+    <div class="field" id="field-notes">
+      <label for="notes" id="label-notes">Anything else?</label>
+      <textarea id="notes" name="notes"></textarea>
+    </div>
+
+    <div class="actions" id="actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button type="submit" class="primary" id="submit">Create account</button>
+    </div>
+  </form>
+</body>
+</html>

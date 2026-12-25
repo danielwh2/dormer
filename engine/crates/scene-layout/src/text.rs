@@ -1,3 +1,4 @@
+use crate::css::WhiteSpace;
 #[cfg(target_os = "macos")]
 use core_text::font::{new_from_name, CTFont};
 use scene_ir::FontData;
@@ -11,6 +12,8 @@ pub struct WrappedText {
     pub total_height: f32,
     pub max_line_width: f32,
     pub last_line_wrapped: bool,
+    /// Some line ended because the next word did not fit.
+    pub soft_wrapped: bool,
 }
 
 // Measure and paint share this cache for one frame. No page text survives the layout call.
@@ -139,9 +142,13 @@ impl<'a> TextMeasurer<'a> {
         width
     }
 
+    /// Lay `text` out in lines. A `\n` always ends a line. The style decides whether runs of
+    /// spaces keep their width and whether a long line wraps.
+    #[allow(clippy::too_many_arguments)]
     pub fn wrap_text(
         &mut self,
         text: &str,
+        white_space: WhiteSpace,
         max_width: Option<f32>,
         family: &str,
         size: f32,
@@ -151,12 +158,18 @@ impl<'a> TextMeasurer<'a> {
         let mut lines = Vec::new();
         let mut widths = Vec::new();
         let mut last_line_wrapped = false;
-        let limit = max_width.unwrap_or(f32::INFINITY).max(0.0);
+        let mut soft_wrapped = false;
+        let limit = max_width.filter(|_| white_space.wraps());
+        let limit = limit.unwrap_or(f32::INFINITY).max(0.0);
         let mut measure = |s: &str| self.width(s, family, size, weight);
-
-        for raw in text.split('\n') {
+        // A line end before the end of the block starts no new line.
+        for raw in text.strip_suffix('\n').unwrap_or(text).split('\n') {
             last_line_wrapped = false;
-            let para = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let para = if white_space.keeps_spaces() {
+                raw.to_owned()
+            } else {
+                raw.split_whitespace().collect::<Vec<_>>().join(" ")
+            };
             let width = measure(&para);
             if width <= limit || !para.contains(' ') {
                 lines.push(para);
@@ -164,23 +177,30 @@ impl<'a> TextMeasurer<'a> {
                 continue;
             }
             // Use word advances to choose breaks. Shape each emitted line as a unit.
+            // With kept spaces, a run of them is a row of empty words and breaks like one.
             let space = measure(" ");
             let mut current = String::new();
             let mut used = 0.0;
+            let mut started = false;
             for word in para.split(' ') {
                 let w = measure(word);
-                if !current.is_empty() && used + space + w > limit {
+                if started && !word.is_empty() && used + space + w > limit {
                     last_line_wrapped = true;
-                    widths.push(measure(&current));
-                    lines.push(std::mem::take(&mut current));
+                    soft_wrapped = true;
+                    let line = current.trim_end_matches(' ');
+                    widths.push(measure(line));
+                    lines.push(line.to_owned());
+                    current.clear();
                     used = 0.0;
+                    started = false;
                 }
-                if !current.is_empty() {
+                if started {
                     current.push(' ');
                     used += space;
                 }
                 current.push_str(word);
                 used += w;
+                started = true;
             }
             widths.push(measure(&current));
             lines.push(current);
@@ -193,6 +213,7 @@ impl<'a> TextMeasurer<'a> {
             total_height,
             max_line_width,
             last_line_wrapped,
+            soft_wrapped,
         }
     }
 }

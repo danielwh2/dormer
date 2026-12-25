@@ -7,7 +7,7 @@ pub use transition::TransitionState;
 
 use css::{
     resolve_style, ComputedStyle, DisplayMode, GridTrack, LengthVal, PositionMode, Stylesheet,
-    TrackVal,
+    TrackVal, WhiteSpace,
 };
 use dom::{DomArena, NodeId, NodeKind};
 use scene_ir::{
@@ -33,6 +33,7 @@ pub struct LayoutInput<'a> {
 
 struct MeasureCtx {
     text: String,
+    white_space: WhiteSpace,
     font_family: String,
     font_size: f32,
     font_weight: u16,
@@ -111,9 +112,9 @@ pub fn build_scene_with_transitions(
         width: AvailableSpace::Definite(vw),
         height: AvailableSpace::Definite(vh),
     };
-    let mut measure = |taffy: &mut TaffyTree<MeasureCtx>| {
+    let mut measure = |taffy: &mut TaffyTree<MeasureCtx>, node, space| {
         taffy
-            .compute_layout_with_measure(canvas, avail, |inputs, _nid, ctx, style| {
+            .compute_layout_with_measure(node, space, |inputs, _nid, ctx, style| {
                 taffy::compute_leaf_layout(
                     inputs,
                     style,
@@ -136,6 +137,7 @@ pub fn build_scene_with_transitions(
                         };
                         let wrapped = text.wrap_text(
                             &m.text,
+                            m.white_space,
                             max_w,
                             &m.font_family,
                             m.font_size,
@@ -143,15 +145,22 @@ pub fn build_scene_with_transitions(
                             m.line_height,
                         );
                         Size {
-                            width: known.width.unwrap_or(wrapped.max_line_width.ceil()),
-                            height: known.height.unwrap_or(wrapped.total_height.ceil()),
+                            // Wrapped text takes a whole pixel, so its rounded box breaks
+                            // the lines in the same places again. Other text is exact.
+                            width: known.width.unwrap_or(if wrapped.soft_wrapped {
+                                wrapped.max_line_width.ceil()
+                            } else {
+                                wrapped.max_line_width
+                            }),
+                            height: known.height.unwrap_or(wrapped.total_height),
                         }
                     },
                 )
             })
             .expect("valid taffy root")
     };
-    measure(&mut taffy);
+    size_tables(input.dom, &styles, &mut taffy, &dom_to_taffy, &mut measure);
+    measure(&mut taffy, canvas, avail);
     // For a non-replaced box with visible overflow, a preferred aspect ratio
     // cannot shrink the automatic minimum height below its content. Taffy
     // treats the transferred height as definite. Keep it as a floor instead.
@@ -181,10 +190,10 @@ pub fn build_scene_with_transitions(
         remeasure = true;
     }
     if remeasure {
-        measure(&mut taffy);
+        measure(&mut taffy, canvas, avail);
     }
     if resolve_inline_insets(input.dom, &styles, &mut taffy, &dom_to_taffy) {
-        measure(&mut taffy);
+        measure(&mut taffy, canvas, avail);
     }
 
     let mut nodes: Vec<SceneNode> = Vec::new();
@@ -363,7 +372,9 @@ fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32) -> Style {
         display: match s.display {
             DisplayMode::None => Display::None,
             DisplayMode::Flex => Display::Flex,
-            DisplayMode::Grid => Display::Grid,
+            DisplayMode::Grid | DisplayMode::TableRow => Display::Grid,
+            // A table keeps the margins of its rows inside itself.
+            DisplayMode::Table => Display::FlowRoot,
             _ => Display::Block,
         },
         position: match s.position {
@@ -442,6 +453,7 @@ fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32) -> Style {
         align_self: s.align_self,
         flex_grow: s.flex_grow,
         flex_shrink: s.flex_shrink,
+        flex_basis: to_dimension(s.flex_basis, vw, vh),
         ..Style::default()
     };
     if !s.grid_cols.is_empty() {
@@ -459,11 +471,49 @@ fn to_taffy_style(s: &ComputedStyle, vw: f32, vh: f32) -> Style {
     ts
 }
 
-fn direct_inline_text(dom: &DomArena, id: NodeId) -> String {
+/// Source text as the lines to lay out. Only `<br>` and a line end that the style keeps
+/// stay as `\n`. Every other line end or tab in the source is a space.
+fn flow_text(source: &str, style: &ComputedStyle) -> String {
+    let text = if style.white_space.keeps_lines() {
+        let lines = source.replace("\r\n", "\n");
+        // A tab stop is eight spaces wide here, wherever the tab falls.
+        lines.replace('\r', "\n").replace('\t', "        ")
+    } else {
+        source.replace(['\n', '\r', '\t', '\x0c'], " ")
+    };
+    style.text_transform.apply(text)
+}
+
+/// What a form control shows, and whether that is only its placeholder.
+fn control_text(dom: &DomArena, id: NodeId) -> (String, bool) {
+    if dom.tag_name(id) == Some("select") {
+        // ponytail: reads the markup. A choice made by script or by the user is not shown.
+        let options = || {
+            let nested = |c: &NodeId| dom.nodes[*c].children.clone();
+            let children = &dom.nodes[id].children;
+            let all = children
+                .iter()
+                .copied()
+                .chain(children.iter().flat_map(nested));
+            all.filter(|c| dom.tag_name(*c) == Some("option"))
+        };
+        let chosen = options().find(|c| dom.attr(*c, "selected").is_some());
+        let text = chosen
+            .or_else(|| options().next())
+            .map(|c| dom.text_content(c));
+        return (text.unwrap_or_default().trim().to_owned(), false);
+    }
+    match dom.attr(id, "value").filter(|v| !v.is_empty()) {
+        Some(value) => (value.to_owned(), false),
+        None => (dom.attr(id, "placeholder").unwrap_or("").to_owned(), true),
+    }
+}
+
+fn direct_inline_text(dom: &DomArena, id: NodeId, style: &ComputedStyle) -> String {
     let mut out = String::new();
     for &c in &dom.nodes[id].children {
         match &dom.nodes[c].kind {
-            NodeKind::Text(t) => out.push_str(t),
+            NodeKind::Text(t) => out.push_str(&flow_text(t, style)),
             NodeKind::Element { tag, .. } if tag == "br" => out.push('\n'),
             _ => {}
         }
@@ -522,6 +572,11 @@ fn build_taffy_node(
             ts.display = Display::Flex;
             ts.flex_wrap = FlexWrap::Wrap;
             ts.align_items = AlignItems::FLEX_START;
+            match style.text_align.as_str() {
+                "center" => ts.justify_content = JustifyContent::CENTER,
+                "right" | "end" => ts.justify_content = JustifyContent::FLEX_END,
+                _ => {}
+            }
         }
         for &c in &dom.nodes[id].children {
             match &dom.nodes[c].kind {
@@ -530,15 +585,30 @@ fn build_taffy_node(
                     if cs.display == DisplayMode::None {
                         continue;
                     }
-                    child_nodes.push(build_taffy_node(
-                        dom,
-                        c,
-                        styles,
-                        taffy,
-                        dom_to_taffy,
-                        vw,
-                        vh,
-                    ));
+                    let child = build_taffy_node(dom, c, styles, taffy, dom_to_taffy, vw, vh);
+                    // Among block siblings an inline box is still placed by `text-align`.
+                    let side = match style.text_align.as_str() {
+                        "center" => Some(true),
+                        "right" | "end" => Some(false),
+                        _ => None,
+                    };
+                    if let (Some(both), false, Display::Block, true) = (
+                        side,
+                        inline,
+                        ts.display,
+                        matches!(cs.display, DisplayMode::Inline | DisplayMode::InlineBlock),
+                    ) {
+                        let mut placed = taffy.style(child).expect("inline child").clone();
+                        let none = LengthPercentageAuto::length(0.0);
+                        if placed.margin.left == none {
+                            placed.margin.left = LengthPercentageAuto::auto();
+                        }
+                        if both && placed.margin.right == none {
+                            placed.margin.right = LengthPercentageAuto::auto();
+                        }
+                        taffy.set_style(child, placed).expect("place inline child");
+                    }
+                    child_nodes.push(child);
                 }
                 NodeKind::Text(t) if !t.trim().is_empty() => {
                     let mut ls = Style {
@@ -558,7 +628,8 @@ fn build_taffy_node(
                         .new_leaf_with_context(
                             ls,
                             MeasureCtx {
-                                text: t.trim().to_string(),
+                                text: flow_text(t.trim(), &style),
+                                white_space: style.white_space,
                                 font_family: style.font_family.clone(),
                                 font_size: style.font_size,
                                 font_weight: style.font_weight,
@@ -580,11 +651,8 @@ fn build_taffy_node(
             .new_leaf_with_context(
                 ts,
                 MeasureCtx {
-                    text: dom
-                        .attr(id, "value")
-                        .or_else(|| dom.attr(id, "placeholder"))
-                        .unwrap_or("")
-                        .to_string(),
+                    text: control_text(dom, id).0,
+                    white_space: WhiteSpace::NoWrap,
                     font_family: style.font_family.clone(),
                     font_size: style.font_size,
                     font_weight: style.font_weight,
@@ -598,7 +666,7 @@ fn build_taffy_node(
             .new_with_children(ts, &child_nodes)
             .expect("taffy container")
     } else {
-        let text = direct_inline_text(dom, id);
+        let text = direct_inline_text(dom, id, &style);
         if text.trim().is_empty() {
             taffy.new_leaf(ts).expect("taffy empty")
         } else {
@@ -607,6 +675,7 @@ fn build_taffy_node(
                     ts,
                     MeasureCtx {
                         text,
+                        white_space: style.white_space,
                         font_family: style.font_family.clone(),
                         font_size: style.font_size,
                         font_weight: style.font_weight,
@@ -619,6 +688,148 @@ fn build_taffy_node(
     };
     dom_to_taffy.insert(id, tid);
     tid
+}
+
+/// Lays a table out as one grid per row. Every row gets the same columns: each as wide as
+/// its widest cell, growing in proportion, which is how browsers share spare width.
+// ponytail: no rowspan, text sits at the top of a taller row, and the table's own border
+// does not merge with its cells. A real table algorithm if pages need those.
+fn size_tables(
+    dom: &DomArena,
+    styles: &BTreeMap<NodeId, ComputedStyle>,
+    taffy: &mut TaffyTree<MeasureCtx>,
+    dom_to_taffy: &BTreeMap<NodeId, taffy::NodeId>,
+    measure: &mut impl FnMut(&mut TaffyTree<MeasureCtx>, taffy::NodeId, Size<AvailableSpace>),
+) {
+    let shown = |id: &NodeId, mode| styles.get(id).is_some_and(|s| s.display == mode);
+    let depth = |mut id: NodeId| {
+        let mut n = 0;
+        while let Some(parent) = dom.nodes[id].parent {
+            (id, n) = (parent, n + 1);
+        }
+        n
+    };
+    let mut tables: Vec<NodeId> = dom_to_taffy
+        .keys()
+        .copied()
+        .filter(|id| shown(id, DisplayMode::Table))
+        .collect();
+    // An inner table is sized first, because it sets the width of the cell around it.
+    tables.sort_by_key(|&id| (std::cmp::Reverse(depth(id)), id));
+    for table in tables {
+        let style = &styles[&table];
+        let rows: Vec<NodeId> = dom.nodes[table]
+            .children
+            .iter()
+            .flat_map(|child| {
+                if shown(child, DisplayMode::TableRow) {
+                    vec![*child]
+                } else {
+                    dom.nodes[*child].children.clone()
+                }
+            })
+            .filter(|row| shown(row, DisplayMode::TableRow) && dom_to_taffy.contains_key(row))
+            .collect();
+        // (row, column, columns spanned, cell)
+        let mut cells = Vec::new();
+        let mut columns: Vec<f32> = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            let mut column = 0;
+            for cell in &dom.nodes[*row].children {
+                // Text a script put straight into a row is not a cell.
+                let (Some(&node), true) = (dom_to_taffy.get(cell), styles.contains_key(cell))
+                else {
+                    continue;
+                };
+                let span = dom
+                    .attr(*cell, "colspan")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 1000);
+                if column + span > 1000 {
+                    break;
+                }
+                measure(taffy, node, Size::MAX_CONTENT);
+                let width = taffy.unrounded_layout(node).size.width;
+                if columns.len() < column + span {
+                    columns.resize(column + span, 0.0);
+                }
+                if span == 1 {
+                    columns[column] = columns[column].max(width);
+                }
+                cells.push((r, column, span, *cell, width));
+                column += span;
+            }
+        }
+        for &(_, column, span, _, width) in &cells {
+            let spanned = &mut columns[column..column + span];
+            let short = (width - spanned.iter().sum::<f32>()) / span as f32;
+            if span > 1 && short > 0.0 {
+                spanned.iter_mut().for_each(|w| *w += short);
+            }
+        }
+        let gap = if style.border_collapse { 0.0 } else { 2.0 };
+        let edge = |on: bool| LengthPercentageAuto::length(if on { gap } else { 0.0 });
+        let mut shared = vec![0.0_f32; rows.len()];
+        let mut overlap = vec![0.0_f32; columns.len()];
+        for &(r, column, span, cell, _) in &cells {
+            let node = dom_to_taffy[&cell];
+            let mut placed = taffy.style(node).expect("cell style").clone();
+            placed.grid_column = Line {
+                start: line(column as i16 + 1),
+                end: GridPlacement::Span(span as u16),
+            };
+            if style.border_collapse {
+                // Neighbours share one border, so each cell sits on top of the one before.
+                let border = styles[&cell].border_width;
+                let before = |row: usize, col: usize, side: usize| {
+                    cells
+                        .iter()
+                        .filter(|c| c.0 == row && (side == 2 || c.1 + c.2 == col))
+                        .map(|c| styles[&c.3].border_width[side])
+                        .fold(0.0, f32::max)
+                };
+                if column > 0 {
+                    let over = border[3].min(before(r, column, 1));
+                    placed.margin.left = LengthPercentageAuto::length(-over);
+                    overlap[column] = overlap[column].max(over);
+                }
+                if r > 0 {
+                    shared[r] = shared[r].max(border[0].min(before(r - 1, 0, 2)));
+                }
+            }
+            taffy.set_style(node, placed).expect("place cell");
+        }
+        for (width, over) in columns.iter_mut().zip(overlap) {
+            *width = (*width - over).max(1.0);
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let node = dom_to_taffy[row];
+            let mut grid = taffy.style(node).expect("row style").clone();
+            grid.grid_template_columns = columns.iter().map(|w| fr(*w)).collect();
+            grid.gap.width = LengthPercentage::length(gap);
+            grid.margin = taffy::Rect {
+                top: LengthPercentageAuto::length(gap - shared[r]),
+                left: edge(true),
+                right: edge(true),
+                bottom: edge(r + 1 == rows.len()),
+            };
+            taffy.set_style(node, grid).expect("size row");
+        }
+        if style.width == LengthVal::Auto {
+            // Without a width a table is as wide as its content, or as its container if smaller.
+            let around = if style.border_box {
+                style.padding[1] + style.padding[3] + style.border_width[1] + style.border_width[3]
+            } else {
+                0.0
+            };
+            let node = dom_to_taffy[&table];
+            let mut fit = taffy.style(node).expect("table style").clone();
+            let content = columns.iter().sum::<f32>() + gap * (columns.len() + 1) as f32;
+            fit.max_size.width = LengthPercentageAuto::length((content + around).ceil());
+            taffy.set_style(node, fit).expect("size table");
+        }
+    }
 }
 
 fn element_role(dom: &DomArena, id: NodeId) -> (String, bool, bool) {
@@ -842,7 +1053,8 @@ fn collect_scene_nodes(
                 w: taffy.unrounded_layout(leaf).size.width.max(1.0),
                 h: layout.size.height,
             };
-            let wrapped = paint_text(my_idx, run.trim(), bounds, style, items, text);
+            let run = flow_text(run.trim(), style);
+            let wrapped = paint_text(my_idx, &run, bounds, style, items, text);
             // Mixed runs report the last run's lines and any run's clipping.
             let right = rect.x + rect.w - style.padding[1] - style.border_width[1];
             let bottom = rect.y + rect.h - style.padding[2] - style.border_width[2];
@@ -919,16 +1131,26 @@ fn paint_text(
         w: content_w,
         ..
     } = bounds;
-    // Layout measured this run at the same width. The tolerance absorbs the float
-    // error from subtracting padding again.
-    let wrapped = text.wrap_text(
-        run,
-        Some(content_w + 0.01),
-        &style.font_family,
-        style.font_size,
-        style.font_weight,
-        style.line_height,
-    );
+    let mut wrap = |limit| {
+        text.wrap_text(
+            run,
+            style.white_space,
+            limit,
+            &style.font_family,
+            style.font_size,
+            style.font_weight,
+            style.line_height,
+        )
+    };
+    // Text that fitted in layout stays on its lines: rounding the box to whole pixels can
+    // take up to a pixel off. Otherwise layout measured this run at the same width, and
+    // the tolerance absorbs the float error from subtracting padding again.
+    let unwrapped = wrap(None);
+    let wrapped = if unwrapped.max_line_width <= content_w + 1.0 {
+        unwrapped
+    } else {
+        wrap(Some(content_w + 0.01))
+    };
     // Half-leading centres the glyphs in the line box. Painters add the ascent.
     let normal = text.normal_height(&style.font_family, style.font_size, style.font_weight);
     let lead = (style.line_height - normal) / 2.0;
@@ -1001,15 +1223,34 @@ fn emit_node(
             radius: style.border_radius,
         });
     }
-    let bw = style.border_width[0];
-    if bw > 0.0 && style.border_color.a > 0 {
+    let [top, right, bottom, left] = style.border_width;
+    if style.border_color.a == 0 {
+    } else if top > 0.0 && [right, bottom, left] == [top; 3] {
         items.push(DisplayItem::StrokeRect {
             node_id: scene_id,
             rect,
             color: style.border_color,
-            width: bw,
+            width: top,
             radius: style.border_radius,
         });
+    } else {
+        // Sides of different widths are plain strips.
+        // ponytail: square corners. A path per side if rounded one-sided borders matter.
+        for (x, y, w, h) in [
+            (rect.x, rect.y, rect.w, top),
+            (rect.x + rect.w - right, rect.y, right, rect.h),
+            (rect.x, rect.y + rect.h - bottom, rect.w, bottom),
+            (rect.x, rect.y, left, rect.h),
+        ] {
+            if w > 0.0 && h > 0.0 {
+                items.push(DisplayItem::FillRect {
+                    node_id: scene_id,
+                    rect: Rect { x, y, w, h },
+                    color: style.border_color,
+                    radius: 0.0,
+                });
+            }
+        }
     }
     if clips_children(dom, id, style) {
         items.push(DisplayItem::PushClip {
@@ -1045,15 +1286,12 @@ fn emit_node(
         }
     }
     let is_input = tag == "input" || tag == "select";
-    let direct_text = if is_input {
-        dom.attr(id, "value")
-            .or_else(|| dom.attr(id, "placeholder"))
-            .unwrap_or("")
-            .to_string()
+    let (direct_text, placeholder) = if is_input {
+        control_text(dom, id)
     } else if !has_element_children(dom, id) {
-        direct_inline_text(dom, id)
+        (direct_inline_text(dom, id, style), false)
     } else {
-        String::new()
+        (String::new(), false)
     };
     let mut metrics = None;
     if !direct_text.trim().is_empty() {
@@ -1067,7 +1305,38 @@ fn emit_node(
             w: content_w,
             h: rect.h,
         };
-        let wrapped = paint_text(scene_id, &direct_text, bounds, style, items, text);
+        let first = items.len();
+        let grey;
+        let shown = if placeholder {
+            let color = Rgba {
+                r: 169,
+                g: 169,
+                b: 169,
+                a: 255,
+            };
+            grey = ComputedStyle {
+                color,
+                ..style.clone()
+            };
+            &grey
+        } else {
+            style
+        };
+        let wrapped = paint_text(scene_id, &direct_text, bounds, shown, items, text);
+        // A button or a field centres its text in the height it was given.
+        let spare = rect.h
+            - wrapped.total_height
+            - style.padding[0]
+            - style.padding[2]
+            - style.border_width[0]
+            - style.border_width[2];
+        if spare > 0.0 && (is_input || tag == "button") {
+            for item in &mut items[first..] {
+                if let DisplayItem::TextLine { y, .. } = item {
+                    *y += spare / 2.0;
+                }
+            }
+        }
         let clipped = style.overflow_hidden
             && (wrapped.max_line_width > content_w + 0.5
                 || wrapped.total_height
@@ -2086,5 +2355,280 @@ article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac
         assert!(checks.contains(&"occluded"));
         assert!(checks.contains(&"hit_target"));
         assert!(checks.contains(&"contrast"));
+    }
+
+    fn lines(frame: &SceneFrame, key: &str) -> Vec<String> {
+        let node = frame.nodes.iter().find(|n| n.node_key == key).unwrap();
+        let text = |item: &DisplayItem| match item {
+            DisplayItem::TextLine { node_id, text, .. } if *node_id == node.id => {
+                Some(text.clone())
+            }
+            _ => None,
+        };
+        frame.display_list.items.iter().filter_map(text).collect()
+    }
+
+    fn size(frame: &SceneFrame, key: &str) -> (f32, f32) {
+        let node = frame.nodes.iter().find(|n| n.node_key == key).unwrap();
+        (node.box_rect.w, node.box_rect.h)
+    }
+
+    fn rect(frame: &SceneFrame, key: &str) -> [f32; 4] {
+        let r = frame
+            .nodes
+            .iter()
+            .find(|n| n.node_key == key)
+            .unwrap()
+            .box_rect;
+        [r.x, r.y, r.w, r.h]
+    }
+
+    #[test]
+    fn a_border_on_one_side_takes_room_and_is_drawn() {
+        let frame = styled_frame(
+            "<p id=a style=\"border-bottom:1px solid #f00\"></p><p id=b style=\"border-left:4px solid\"></p>\
+             <p id=c style=\"border:2px solid #000;border-top:none\"></p><p id=d style=\"border-top:1px red\"></p>\
+             <p id=e style=\"border-style:solid;border-width:1px;border-top-width:5px\"></p>\
+             <p id=f style=\"border:1px solid #000\"></p><p id=g style=\"border:thick solid\"></p>",
+            "body{margin:0} p{margin:0;height:20px;color:#00f}",
+            200.0,
+        );
+        for (key, height) in [("#a", 21.0), ("#b", 20.0), ("#c", 22.0), ("#d", 20.0)] {
+            assert_eq!(size(&frame, key).1, height, "{key}");
+        }
+        for (key, height) in [("#e", 26.0), ("#f", 22.0), ("#g", 30.0)] {
+            assert_eq!(size(&frame, key).1, height, "{key}");
+        }
+        let strips = |key: &str| -> Vec<(Rect, Rgba)> {
+            let id = frame.nodes.iter().find(|n| n.node_key == key).unwrap().id;
+            let strip = |item: &DisplayItem| match item {
+                DisplayItem::FillRect {
+                    node_id,
+                    rect,
+                    color,
+                    ..
+                } if *node_id == id => Some((*rect, *color)),
+                _ => None,
+            };
+            frame.display_list.items.iter().filter_map(strip).collect()
+        };
+        let (line, red) = strips("#a")[0];
+        assert_eq!([line.x, line.y, line.w, line.h], [0.0, 20.0, 200.0, 1.0]);
+        assert_eq!([red.r, red.g, red.b], [255, 0, 0]);
+        // Without a colour the border has the text colour.
+        let (bar, blue) = strips("#b")[0];
+        assert_eq!([bar.x, bar.w, bar.h], [0.0, 4.0, 20.0]);
+        assert_eq!([blue.r, blue.g, blue.b], [0, 0, 255]);
+        assert_eq!(strips("#c").len(), 3);
+        assert!(strips("#d").is_empty());
+    }
+
+    #[test]
+    fn controls_show_and_centre_their_text() {
+        let frame = styled_frame(
+            "<p id=a style=\"text-transform:uppercase\">Account <span id=s>name</span></p>\
+             <p id=b style=\"text-transform:capitalize\">two words</p>\
+             <button id=c style=\"height:40px\">Save</button><input id=d placeholder=Email>\
+             <select id=e><option>One</option><option selected>Two</option></select><input id=f value=typed>",
+            "body{margin:0} p{margin:0;font:16px/20px system-ui} button,input,select{display:block;font:16px/20px system-ui;border:0;padding:0}",
+            400.0,
+        );
+        assert_eq!(lines(&frame, "#a"), ["ACCOUNT"]);
+        assert_eq!(lines(&frame, "#s"), ["NAME"]);
+        assert_eq!(lines(&frame, "#b"), ["Two Words"]);
+        assert_eq!(lines(&frame, "#e"), ["Two"]);
+        let line = |key: &str| {
+            let id = frame.nodes.iter().find(|n| n.node_key == key).unwrap().id;
+            let found = frame.display_list.items.iter().find_map(|item| match item {
+                DisplayItem::TextLine {
+                    node_id, y, color, ..
+                } if *node_id == id => Some((*y, *color)),
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let [_, top, _, height] = rect(&frame, "#c");
+        let plain = line("#a").0 - rect(&frame, "#a")[1];
+        assert_eq!(height, 40.0);
+        assert_eq!(line("#c").0 - top, plain + 10.0);
+        assert_eq!(line("#d").1.r, 169);
+        assert_eq!(line("#f").1.r, 0);
+    }
+
+    #[test]
+    fn line_heights_keep_their_fractions() {
+        let text = "word ".repeat(40);
+        let frame = styled_frame(
+            &format!("<p id=a>one</p><p id=b>{text}</p><p id=c>after</p>"),
+            "body{margin:0} p{margin:0;width:300px;font:17px/1.6 system-ui}",
+            400.0,
+        );
+        let lines = lines(&frame, "#b").len() as f32;
+        assert!(lines > 3.0);
+        // Ten paragraphs of 27.2px lines must not drift by a pixel each.
+        let top = rect(&frame, "#c")[1];
+        assert!(
+            (top - (lines + 1.0) * 27.2).abs() <= 0.5,
+            "{top} after {lines} lines"
+        );
+    }
+
+    #[test]
+    fn text_align_places_inline_boxes() {
+        let frame = styled_frame(
+            "<div style=\"text-align:center\"><h1>Title</h1><a id=a>Go</a></div>\
+             <div style=\"text-align:right\"><p>Text</p><a id=b>Go</a></div>\
+             <div style=\"text-align:center\"><a id=c>Go</a></div>\
+             <div style=\"text-align:center\"><p>Text</p><section id=d></section></div>\
+             <div><p>Text</p><a id=e>Go</a></div>",
+            "body{margin:0} div{width:400px} a{display:inline-block;width:100px;height:20px} section{width:100px;height:20px}",
+            400.0,
+        );
+        for (key, x) in [
+            ("#a", 150.0),
+            ("#b", 300.0),
+            ("#c", 150.0),
+            ("#d", 0.0),
+            ("#e", 0.0),
+        ] {
+            assert_eq!(rect(&frame, key)[0], x, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_table_lines_its_cells_up_in_columns() {
+        let frame = styled_frame(
+            "<table id=t><thead id=h><tr id=r0><th id=h0>Name</th><th id=h1>Much longer heading</th></tr></thead>\
+             <tbody><tr id=r1><td id=a0>A longer first cell</td><td id=a1>x</td></tr>\
+             <tr id=r2><td id=b0>y</td><td id=b1>z</td></tr></tbody></table>\
+             <table id=u><tr><td id=u0>one</td><td id=u1>two two</td></tr><tr><td id=u2 colspan=2>both</td></tr></table>\
+             <table id=v><tr><td id=v0>one</td><td id=v1>two</td></tr><tr><td id=v2>three</td><td id=v3>four</td></tr></table>",
+            "body{margin:0} table{font:16px/20px system-ui} #t{width:600px;border-collapse:collapse}\
+             #t td,#t th{padding:10px;border-bottom:1px solid #000}\
+             #v{border-collapse:collapse} #v td{border:1px solid #000;padding:0;width:50px}",
+            800.0,
+        );
+        let [x0, y0, w0, h0] = rect(&frame, "#h0");
+        let [x1, _, w1, _] = rect(&frame, "#h1");
+        assert_eq!([x0, y0, h0], [0.0, 0.0, 41.0]);
+        assert_eq!(x1, w0);
+        assert_eq!(w0 + w1, 600.0);
+        // Spare width is shared in proportion to what each column needs.
+        assert!(w0 > 250.0 && w1 > w0, "{w0} {w1}");
+        for (row, (left, right)) in [("#a0", "#a1"), ("#b0", "#b1")].iter().enumerate() {
+            assert_eq!(rect(&frame, left), [0.0, 41.0 * (row + 1) as f32, w0, 41.0]);
+            assert_eq!(rect(&frame, right), [w0, 41.0 * (row + 1) as f32, w1, 41.0]);
+        }
+        assert_eq!(rect(&frame, "#t"), [0.0, 0.0, 600.0, 123.0]);
+        assert_eq!(rect(&frame, "#r2"), [0.0, 82.0, 600.0, 41.0]);
+        assert_eq!(rect(&frame, "#h")[3], 41.0);
+        // Without a width a table is as wide as its content. Cells are 2px apart.
+        let [ux, uy, uw, uh] = rect(&frame, "#u0");
+        let [vx, _, vw, _] = rect(&frame, "#u1");
+        assert_eq!([ux, uy, uh], [2.0, 125.0, 22.0]);
+        assert_eq!(vx, ux + uw + 2.0);
+        assert_eq!(rect(&frame, "#u"), [0.0, 123.0, vx + vw + 2.0, 50.0]);
+        assert_eq!(rect(&frame, "#u2"), [2.0, 149.0, uw + vw + 2.0, 22.0]);
+        // An empty table, a huge span and a row without a table must not break layout.
+        styled_frame(
+            "<table style=\"border-collapse:collapse\"><tr id=r><td>a</td></tr></table><table></table>\
+             <table><tr><td colspan=5000>x</td><td colspan=0>y</td></tr></table><div style=\"display:table-row\">z</div>",
+            "td{border:1px solid}",
+            400.0,
+        );
+        // Collapsed borders are shared: 50px of content, one 1px line between cells.
+        assert_eq!(rect(&frame, "#v0"), [0.0, 173.0, 52.0, 22.0]);
+        assert_eq!(rect(&frame, "#v1"), [51.0, 173.0, 52.0, 22.0]);
+        assert_eq!(rect(&frame, "#v3"), [51.0, 194.0, 52.0, 22.0]);
+        assert_eq!(rect(&frame, "#v"), [0.0, 173.0, 103.0, 43.0]);
+    }
+
+    #[test]
+    fn source_newlines_are_spaces_and_only_br_and_pre_break_lines() {
+        let frame = styled_frame(
+            "<p id=a>\n  one\n  two\n</p><p id=b>one two</p><p id=c>one<br>two</p><p id=d>one<br></p>\
+             <pre id=e>\n  one\n    two\n</pre><p id=f style=\"white-space:pre-line\">one\n   two   three</p>\
+             <p id=g style=\"white-space:nowrap;width:20px\">one\ntwo three</p>\
+             <p id=h style=\"white-space:pre-wrap;width:90px\">one  two\nthree four five</p>\
+             <div style=\"white-space:pre\"><p id=i>x\n y</p><p id=j style=\"white-space:normal\">x\n y</p></div>\
+             <p id=k>a <span id=s>bold\n  word</span>\n  after</p><textarea id=t>one\ntwo</textarea>",
+            "body{margin:0} p,pre,textarea{margin:0;padding:0;border:0;font:16px/18px system-ui}",
+            800.0,
+        );
+        for (key, expected) in [
+            ("#a", &["one two"][..]),
+            ("#b", &["one two"]),
+            ("#c", &["one", "two"]),
+            ("#d", &["one"]),
+            ("#e", &["  one", "    two"]),
+            ("#f", &["one", "two three"]),
+            ("#g", &["one two three"]),
+            ("#h", &["one  two", "three four", "five"]),
+            ("#i", &["x", " y"]),
+            ("#j", &["x y"]),
+            ("#s", &["bold word"]),
+            ("#t", &["one", "two"]),
+        ] {
+            assert_eq!(lines(&frame, key), expected, "{key}");
+            assert_eq!(size(&frame, key).1, 18.0 * expected.len() as f32, "{key}");
+        }
+        assert_eq!(lines(&frame, "#k"), ["a", "after"]);
+        assert_eq!(size(&frame, "#k").1, 18.0);
+    }
+
+    #[test]
+    fn the_flex_shorthand_sets_grow_shrink_and_basis() {
+        let long = "a much longer piece of text that takes far more room than the other one does";
+        let frame = styled_frame(
+            &format!(
+                "<div><p id=a style=\"flex:1\">short</p><p id=b style=\"flex:1\">{long}</p></div>\
+                 <div><p id=c style=\"flex:1 1 0%\">short</p><p id=d style=\"flex:1 1 0%\">{long}</p></div>\
+                 <div><p id=e style=\"flex:0 0 200px\">x</p><p id=f style=\"flex:1\">y</p></div>\
+                 <div><p id=g style=\"flex:3\">x</p><p id=h style=\"flex:1 1 0\">y</p></div>\
+                 <div><p id=i style=\"flex:auto\">x</p><p id=j style=\"flex:none;width:100px\">{long}</p></div>\
+                 <div><p id=k style=\"flex:1 100px\">x</p><p id=l style=\"flex:0 1 auto;width:50px\">y</p></div>\
+                 <div><p id=m style=\"flex-basis:300px\">x</p><p id=n style=\"flex-grow:1\">y</p></div>\
+                 <div><p id=o style=\"flex:2 2 10%\">x</p><p id=q style=\"flex:1 500px;flex:initial;width:40px\">y</p></div>\
+                 <div><p id=r style=\"flex:0 0 200px;width:50px\">{long}</p><p id=u style=\"flex:1 1 0%;min-width:0\">{long}</p></div>"
+            ),
+            "body{margin:0} div{display:flex;width:800px} p{margin:0}",
+            1000.0,
+        );
+        for (key, width) in [
+            ("#a", 400.0),
+            ("#b", 400.0),
+            ("#c", 400.0),
+            ("#d", 400.0),
+            ("#e", 200.0),
+            ("#f", 600.0),
+            ("#g", 600.0),
+            ("#h", 200.0),
+            ("#i", 700.0),
+            ("#j", 100.0),
+            ("#k", 750.0),
+            ("#l", 50.0),
+            ("#m", 300.0),
+            ("#n", 500.0),
+            ("#o", 760.0),
+            ("#q", 40.0),
+            ("#r", 200.0),
+            ("#u", 600.0),
+        ] {
+            assert_eq!(size(&frame, key).0, width, "{key}");
+        }
+    }
+
+    #[test]
+    fn descendant_combinators_try_every_ancestor() {
+        let frame = styled_frame(
+            "<div class=x><div><div><p id=a>t</p></div><section><b><i id=b>i</i></b></section></div></div>\
+             <div class=y><div class=z><div class=y><div><p id=c>t</p></div></div></div></div><p id=d>t</p>",
+            "body{margin:0} .x > div p{width:55px} .x > div > div + section i{width:9px;display:block}\
+             .y > .z div > p{width:66px} .x p ~ p, .q .y p{width:1px}",
+            800.0,
+        );
+        for (key, width) in [("#a", 55.0), ("#b", 9.0), ("#c", 66.0), ("#d", 800.0)] {
+            assert_eq!(size(&frame, key).0, width, "{key}");
+        }
     }
 }

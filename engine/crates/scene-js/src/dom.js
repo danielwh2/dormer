@@ -310,17 +310,17 @@
     debug: (...a) => emitConsole('debug', a),
   };
 
-  globalThis.setTimeout = (fn, delay = 0) => {
-    const id = globalThis.__dormerSeq++;
-    globalThis.__dormerTimers.push({ id, fn, at: globalThis.__dormerClockMs + Math.max(0, Number(delay) || 0), interval: null });
+  // A timer set from five timers deep waits at least 4 ms, as in browsers. Without that a
+  // zero-delay loop never lets time move on.
+  let nesting = 0;
+  const timer = (fn, delay, args, repeat) => {
+    const id = globalThis.__dormerSeq++, level = nesting + 1;
+    const wait = Math.max(level > 5 ? 4 : repeat ? 1 : 0, Number(delay) || 0);
+    globalThis.__dormerTimers.push({ id, fn, args, level, at: globalThis.__dormerClockMs + wait, interval: repeat ? wait : null });
     return id;
   };
-  globalThis.setInterval = (fn, delay = 0) => {
-    const id = globalThis.__dormerSeq++;
-    const d = Math.max(1, Number(delay) || 1);
-    globalThis.__dormerTimers.push({ id, fn, at: globalThis.__dormerClockMs + d, interval: d });
-    return id;
-  };
+  globalThis.setTimeout = (fn, delay, ...args) => timer(fn, delay, args, false);
+  globalThis.setInterval = (fn, delay, ...args) => timer(fn, delay, args, true);
   globalThis.clearTimeout = globalThis.clearInterval = (id) => {
     globalThis.__dormerTimers = globalThis.__dormerTimers.filter(t => t.id !== id);
   };
@@ -351,7 +351,7 @@
   // Mutate detached subtrees in JS. Only a structural change to a connected
   // parent emits markup. Text and style changes keep the native node alive.
   const dirty = new Set();
-  let modulePreload = false;
+  let modulePreload = false, ready = 'complete';
   const htmlNS = 'http://www.w3.org/1999/xhtml';
   const voidTags = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
   const rawTags = new Set('style script xmp iframe noembed noframes noscript plaintext'.split(' '));
@@ -594,11 +594,15 @@
     get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
     get firstChild() { return this.childNodes[0] || null; }
     get lastChild() { return this.childNodes.at(-1) || null; }
-    get nextSibling() {
-      const list = this.parentNode?.childNodes;
-      return list?.[list.indexOf(this) + 1] || null;
-    }
-    get children() { return this.childNodes.filter(n => n.nodeType === 1); }
+    get nextSibling() { return beside(this, 1, false); }
+    get previousSibling() { return beside(this, -1, false); }
+    get nextElementSibling() { return beside(this, 1, true); }
+    get previousElementSibling() { return beside(this, -1, true); }
+    get children() { return this.childNodes.filter(isElement); }
+    get firstElementChild() { return this.children[0] || null; }
+    get lastElementChild() { return this.children.at(-1) || null; }
+    get childElementCount() { return this.children.length; }
+    hasChildNodes() { return this.childNodes.length > 0; }
     getRootNode() {
       let n = this;
       while (n.parentNode) n = n.parentNode;
@@ -614,7 +618,10 @@
       if (!(child instanceof Node) || child.contains(this)) throw new Error('Invalid child');
       if (ref != null && ref.parentNode !== this) throw new Error('Invalid reference');
       if (child === ref) return child;
-      this.raw = undefined;
+      if (child.nodeType === 11) {
+        for (const node of [...child.childNodes]) this.insertBefore(node, ref);
+        return child;
+      }
       child.remove();
       this.childNodes.splice(ref ? this.childNodes.indexOf(ref) : this.childNodes.length, 0, child);
       child.parentNode = this;
@@ -631,15 +638,28 @@
       if (this.key) dirty.add(this);
       return child;
     }
-    append(...nodes) { for (const node of nodes) this.appendChild(node instanceof Node ? node : new Text(node)); }
-    prepend(...nodes) {
-      for (const node of nodes.reverse()) this.insertBefore(node instanceof Node ? node : new Text(node), this.firstChild);
+    replaceChild(child, old) {
+      this.insertBefore(child, old);
+      return this.removeChild(old);
+    }
+    append(...nodes) { place(this, 'beforeend', nodes); }
+    prepend(...nodes) { place(this, 'afterbegin', nodes); }
+    before(...nodes) { place(this, 'beforebegin', nodes); }
+    after(...nodes) { place(this, 'afterend', nodes); }
+    replaceWith(...nodes) {
+      place(this, 'beforebegin', nodes);
+      this.remove();
+    }
+    cloneNode(deep = false) {
+      const copy = new this.constructor(this.nodeType === 3 ? this.data : this.localName, this.namespaceURI);
+      if (this.attrs) Object.assign(copy.attrs, this.attrs);
+      if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
+      return copy;
     }
     replaceChildren(...nodes) {
-      const addedNodes = nodes.map(n => n instanceof Node ? n : new Text(n));
+      const addedNodes = nodes.flatMap(n => !(n instanceof Node) ? new Text(n) : n.nodeType === 11 ? n.childNodes : n);
       if (addedNodes.some(n => n.contains(this))) throw Error('Invalid child');
-      this.raw = undefined;
-      const removedNodes = this.childNodes;
+      const removedNodes = deferred(this) ? [] : this.childNodes;
       for (const child of removedNodes) child.parentNode = null;
       for (const child of addedNodes) child.remove();
       this.childNodes = addedNodes;
@@ -650,7 +670,7 @@
     get textContent() { return this.childNodes.map(n => n.textContent).join(''); }
     set textContent(value) {
       const text = String(value ?? '');
-      if (!text && !this.childNodes.length && this.raw == null) return;
+      if (!text && !deferred(this) && !this.childNodes.length) return;
       this.replaceChildren(...(text ? [text] : []));
       dirty.delete(this);
       this.emit('set_text', {value: text});
@@ -678,26 +698,50 @@
     set textContent(value) { this.nodeValue = value; }
     get outerHTML() { return escape(this.data); }
   }
+  class DocumentFragment extends Node {
+    constructor() { super(11); }
+  }
+  // The sibling one step before or after, optionally the nearest element.
+  function beside(node, step, element) {
+    const list = node.parentNode?.childNodes || [];
+    for (let i = list.indexOf(node) + step; list[i]; i += step) if (!element || list[i].nodeType === 1) return list[i];
+    return null;
+  }
+  // Put nodes or text at one of the four places around or inside a node.
+  function place(node, where, nodes) {
+    const inside = where === 'afterbegin' || where === 'beforeend';
+    const parent = inside ? node : node.parentNode;
+    const ref = {beforebegin:node, afterbegin:node.firstChild, beforeend:null, afterend:node.nextSibling}[where];
+    if (ref === undefined) throw new SyntaxError('Invalid position');
+    for (const item of parent ? nodes : []) parent.insertBefore(item instanceof Node ? item : new Text(item), ref);
+  }
   const cssName = prop => String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase());
-  // Style and script text stays in the engine until a script reads it. It can be megabytes.
+  // Children a script has not looked at stay where they are: style and script text in the engine,
+  // and markup from innerHTML as text. Either can be megabytes. Reading childNodes loads them.
   const held = new Set();
-  function hold(el) {
-    held.add(el);
+  const deferred = el => el.raw != null || held.has(el);
+  function defer(el, load) {
     const settle = value => {
       held.delete(el);
+      el.raw = undefined;
       Object.defineProperty(el, 'childNodes', {value, writable:true, enumerable:true, configurable:true});
       return value;
     };
-    Object.defineProperty(el, 'childNodes', {set:settle, enumerable:true, configurable:true, get() {
+    Object.defineProperty(el, 'childNodes', {set:settle, enumerable:true, configurable:true, get: () => settle(load())});
+  }
+  function hold(el) {
+    held.add(el);
+    defer(el, () => {
       const text = new Text(globalThis.__dormerText(el.domId));
       text.parentNode = el;
-      return settle([text]);
-    }});
+      return [text];
+    });
   }
-  // A tree for the engine: text, or [tag, attributes, children]. An HTML parser could rearrange markup.
-  // Children are an array, unparsed markup, or the ID of the element whose text the engine still holds.
+  // A tree for the engine: text, or [tag, attributes, children, ID]. An HTML parser could rearrange
+  // markup. The ID names the engine's own node for an element it already has, so that node moves
+  // with the element. Children are an array, unparsed markup, or that ID while the engine holds the text.
   const childTree = el => held.has(el) ? el.domId : el.raw ?? el.childNodes.map(n =>
-    n.nodeType === 3 ? n.data : [validateName(n.localName), n.attrs, childTree(n)]);
+    n.nodeType === 3 ? n.data : [validateName(n.localName), n.attrs, childTree(n), n.domId]);
   const readable = node => node.nodeType === 3 ? node.data : node.childNodes
     .filter(n => n.localName !== 'style' && n.localName !== 'script').map(readable).join('');
   function classListOf(el) {
@@ -769,8 +813,15 @@
       return previous;
     }
     return new Proxy({setProperty, getPropertyValue, removeProperty}, {
-      set(_, name, value) { setProperty(cssName(name), value); return true; },
-      get(api, name) { return api[name] || (typeof name === 'string' ? read(cssName(name)) : undefined); },
+      set(_, name, value) {
+        if (name === 'cssText') element.setAttribute('style', value);
+        else setProperty(cssName(name), value);
+        return true;
+      },
+      get(api, name) {
+        if (name === 'cssText') return element.getAttribute('style') || '';
+        return api[name] || (typeof name === 'string' ? read(cssName(name)) : undefined);
+      },
     });
   }
   class Element extends Node {
@@ -782,8 +833,6 @@
     }
     get tagName() { return this.namespaceURI === htmlNS ? this.localName.toUpperCase() : this.localName; }
     get nodeName() { return this.tagName; }
-    get id() { return this.attrs.id || ''; }
-    set id(value) { this.setAttribute('id', value); }
     get className() { return this.attrs.class || ''; }
     set className(value) { this.setAttribute('class', value); }
     get classList() { return this.tokens ||= classListOf(this); }
@@ -794,15 +843,20 @@
         deleteProperty: (_, key) => { this.removeAttribute('data-' + cssName(key)); return true; },
       });
     }
-    get value() { return this.attrs.value || ''; }
-    set value(value) { this.setAttribute('value', value); }
-    get rel() { return this.attrs.rel || ''; }
-    set rel(value) { this.setAttribute('rel', value); }
-    get href() {
-      if (!this.hasAttribute('href')) return '';
-      return new URL(this.attrs.href, document.baseURI).href;
+    // A text area and an option without a value hold it as text. A select reads its options.
+    get value() {
+      const tag = this.localName;
+      if (tag === 'textarea') return this.textContent;
+      if (this.attrs.value != null) return this.attrs.value;
+      if (tag === 'option') return this.textContent.trim();
+      if (tag !== 'select') return '';
+      const options = descendants(this.children).filter(n => n.localName === 'option');
+      return (options.find(n => n.hasAttribute('selected')) || options[0])?.value ?? '';
     }
-    set href(value) { this.setAttribute('href', value); }
+    set value(value) {
+      if (this.localName === 'textarea') this.textContent = value;
+      else this.setAttribute('value', value);
+    }
     get relList() {
       return {
         contains: value => this.rel.split(/\s+/).includes(value),
@@ -812,6 +866,8 @@
     get innerText() { return readable(this); }
     set innerText(value) { this.textContent = value; }
     get style() { return this.styles ||= styleOf(this); }
+    set style(value) { this.setAttribute('style', value); }
+    getAttributeNames() { return Object.keys(this.attrs); }
     getAttribute(name) { return this.attrs[String(name).toLowerCase()] ?? null; }
     hasAttribute(name) { return this.getAttribute(name) !== null; }
     toggleAttribute(name, force = !this.hasAttribute(name)) {
@@ -841,7 +897,9 @@
     }
     set innerHTML(value) {
       this.replaceChildren();
+      if (value === '') return;
       this.raw = String(value);
+      defer(this, () => parseMarkup(this));
       ids = null;
       touch(true);
     }
@@ -855,38 +913,87 @@
       const box = this.box || {x:0, y:0, width:0, height:0};
       return {...box, left:box.x, top:box.y, right:box.x+box.width, bottom:box.y+box.height};
     }
+    insertAdjacentElement(where, element) { place(this, String(where).toLowerCase(), [element]); return element; }
+    insertAdjacentText(where, text) { place(this, String(where).toLowerCase(), [String(text)]); }
+    insertAdjacentHTML(where, html) {
+      where = String(where).toLowerCase();
+      const inside = where === 'afterbegin' || where === 'beforeend';
+      const holder = new Element(inside ? this.localName : this.parentNode?.localName || 'div');
+      holder.innerHTML = html;
+      place(this, where, [...holder.childNodes]);
+    }
+    querySelectorAll(selector) { return matching(selector, this).filter(n => n !== this && this.contains(n)); }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    getElementsByTagName(tag) { return this.querySelectorAll(tag); }
+    getElementsByClassName(name) { return this.querySelectorAll('.' + name); }
+    matches(selector) { return matching(selector, this).includes(this); }
+    closest(selector) {
+      const found = new Set(matching(selector, this));
+      for (let node = this; node; node = node.parentElement) if (found.has(node)) return node;
+      return null;
+    }
     focus() { document.activeElement = this; }
     click() { fire(this, 'click', {isTrusted:false}); }
   }
+
+  // Properties that mirror an attribute, on the elements that have them in a browser.
+  // Elsewhere the name is the script's own to use.
+  function mirror(props, get, set, tags) {
+    tags &&= new Set(tags.split(' '));
+    for (const prop of props.split(' ')) {
+      const name = prop === 'htmlFor' ? 'for' : prop.toLowerCase();
+      const own = (el, value) => Object.defineProperty(el, prop, {value, writable:true, enumerable:true, configurable:true});
+      Object.defineProperty(Element.prototype, prop, {
+        configurable: true,
+        get() { return !tags || tags.has(this.localName) ? get(this, name) : undefined; },
+        set(value) { !tags || tags.has(this.localName) ? set(this, name, value) : own(this, value); },
+      });
+    }
+  }
+  const text = [(el, name) => el.attrs[name] || '', (el, name, value) => el.setAttribute(name, value)];
+  const flag = [(el, name) => el.hasAttribute(name), (el, name, on) => { el.toggleAttribute(name, !!on); }];
+  const link = [(el, name) => el.hasAttribute(name) ? new URL(el.attrs[name], document.baseURI).href : '', text[1]];
+  const controls = 'input button select textarea option optgroup fieldset';
+  mirror('id title lang dir', ...text);
+  mirror('hidden', ...flag);
+  mirror('disabled', ...flag, controls + ' link');
+  mirror('checked required readOnly multiple', ...flag, 'input select textarea');
+  mirror('selected', ...flag, 'option');
+  mirror('open', ...flag, 'details dialog');
+  mirror('type name placeholder', ...text, controls + ' form a link script style meta iframe img ol');
+  mirror('alt', ...text, 'img input area');
+  mirror('rel target', ...text, 'a link area form base');
+  mirror('htmlFor', ...text, 'label output');
+  mirror('href', ...link, 'a link area base');
+  mirror('src', ...link, 'img script iframe input source video audio embed track');
 
   class HTMLCanvasElement extends Element {
     // Scene has no canvas drawing contexts. Let feature detection take its fallback.
     getContext() { return null; }
   }
 
-  // Markup stays text until a lookup needs it. The same objects survive the commit.
+  // Markup stays text until a script reads the children. The same objects survive the commit.
   function parseMarkup(element) {
     const build = ([tag, attrs, children]) => {
       const node = new Element(tag);
       Object.assign(node.attrs, attrs);
-      attach(node, children);
+      node.childNodes = attach(node, children);
       return node;
     };
-    const attach = (parent, children) => {
-      parent.childNodes = children.map(child => typeof child === 'string' ? new Text(child) : build(child));
-      for (const child of parent.childNodes) child.parentNode = parent;
-    };
+    const attach = (parent, children) => children.map(item => {
+      const child = typeof item === 'string' ? new Text(item) : build(item);
+      child.parentNode = parent;
+      return child;
+    });
     const children = globalThis.__dormerParse?.(element.localName, element.raw);
-    if (!children) return;
-    element.raw = undefined;
-    attach(element, JSON.parse(children));
+    if (children == null) throw new Error('Markup exceeds the DOM limits');
+    return attach(element, JSON.parse(children));
   }
   // The given elements and everything below them, in document order.
   function descendants(roots) {
     const found = [], stack = [...roots].reverse();
     for (let node; node = stack.pop();) {
       found.push(node);
-      if (node.raw != null) parseMarkup(node);
       if (held.has(node)) continue;
       const children = node.childNodes;
       for (let i = children.length; i--;) if (children[i].nodeType === 1) stack.push(children[i]);
@@ -910,22 +1017,27 @@
     const found = [...ids.get(id) || []].filter(n => n.attrs.id === id && n.isConnected);
     return found.length > 1 ? elements().filter(n => n.attrs.id === id) : found;
   }
-  function queryAll(selector) {
+  // Every element that matches in the tree `node` is in: the page, or a tree not attached yet.
+  function matching(selector, node) {
     selector = String(selector);
+    const top = node.getRootNode();
+    const loose = top !== document;
+    const all = loose ? descendants(top.nodeType === 1 ? [top] : top.children) : elements();
     const [, kind, name] = /^([#.]?)(-?[a-z_][\w-]*)$/i.exec(selector) || [];
-    if (kind === '#') return withId(name);
-    const all = elements();
+    if (kind === '#') return loose ? all.filter(n => n.attrs.id === name) : withId(name);
     if (kind === '.') return all.filter(n => n.attrs.class?.includes(name) && n.classList.contains(name));
     if (name) return all.filter(n => n.localName === name.toLowerCase());
-    if (changed && !snapshot) {
-      const index = new Map(all.map((node, i) => [node, i]));
-      snapshot = JSON.stringify(all.map(n => [index.get(n.parentNode) ?? null, n.localName, n.attrs]));
+    let rows;
+    if (loose || changed) {
+      const index = new Map(all.map((n, i) => [n, i]));
+      const list = () => JSON.stringify(all.map(n => [index.get(n.parentNode) ?? null, n.localName, n.attrs]));
+      rows = loose ? list() : snapshot ||= list();
     }
-    const matches = globalThis.__dormerSelect(selector, changed ? snapshot : undefined);
+    const matches = globalThis.__dormerSelect(selector, rows);
     if (!matches) throw new SyntaxError('Unsupported selector');
-    if (changed) return matches.map(i => all[i]);
+    if (rows) return matches.map(i => all[i]);
     const hits = new Set(matches);
-    return all.filter(node => hits.has(node.domId));
+    return all.filter(n => hits.has(n.domId));
   }
   const only = tag => globalThis.__dormerNodes.find(n => n.localName === tag && n.isConnected) ||
     elements().find(n => n.localName === tag) || null;
@@ -937,14 +1049,22 @@
       tag = String(tag).toLowerCase();
       return elements().filter(n => tag === '*' || n.localName === tag);
     }
-    get title() { return globalThis.__dormerTitle; }
-    set title(v) { globalThis.__dormerTitle = String(v); globalThis.__dormerOps.push({ op:'set_title', value:String(v) }); }
+    getElementsByClassName(name) { return matching('.' + name, this); }
+    createDocumentFragment() { return new DocumentFragment(); }
+    // The title is the text of the title element, so a change to the head carries it along.
+    get title() { return only('title')?.textContent ?? globalThis.__dormerTitle; }
+    set title(value) {
+      globalThis.__dormerTitle = String(value);
+      const title = only('title') || this.head?.appendChild(new Element('title'));
+      if (title) title.textContent = value;
+    }
+    get readyState() { return ready; }
     get body() { return only('body'); }
     get head() { return only('head'); }
     get documentElement() { return only('html'); }
     getElementById(id) { return withId(String(id))[0] || null; }
-    querySelector(sel) { return queryAll(sel)[0] || null; }
-    querySelectorAll(sel) { return queryAll(sel); }
+    querySelector(selector) { return matching(selector, this)[0] || null; }
+    querySelectorAll(selector) { return matching(selector, this); }
     createElement(tag) {
       tag = String(tag).toLowerCase();
       return tag === 'canvas' ? new HTMLCanvasElement(tag) : new Element(tag);
@@ -973,7 +1093,7 @@
   });
   globalThis.document = new Document();
   Object.assign(globalThis, {
-    window: globalThis, self: globalThis, Node, Element, HTMLElement: Element, HTMLCanvasElement, Text,
+    window: globalThis, self: globalThis, Node, Element, HTMLElement: Element, HTMLCanvasElement, Text, DocumentFragment,
     EventTarget, DOMException, AbortController, AbortSignal,
     HTMLIFrameElement: class extends Element {}, Event, CustomEvent, addEventListener, removeEventListener, dispatchEvent,
     navigator: {userAgent:'Scene', platform:'', onLine:false},
@@ -998,6 +1118,8 @@
     document._parts = [];
     const unread = new Set(held);
     held.clear();
+    // An element that left the page has no node in the engine now. Its old key names another.
+    for (const el of globalThis.__dormerNodes) el.key = el.domId = el.box = undefined;
     for (const [i,n] of nodes.entries()) {
       const parent = byId.get(n.parentId) || document;
       while (parent.childNodes[parent._next]?.nodeType === 3) parent._next++;
@@ -1010,7 +1132,7 @@
       el.key = n.key;
       el.domId = n.domId;
       el.box = n.box;
-      el.raw = undefined;
+      if (el.raw != null) el.childNodes = [];
       el.attrs = Object.setPrototypeOf(n.attrs || {}, null);
       if (n.id) el.attrs.id = n.id;
       el._next = 0;
@@ -1050,6 +1172,21 @@
       el.childNodes = parts;
     }
   };
+  // The page's own scripts run with the document still loading. Then it hears both load events.
+  globalThis.__dormerLoad = done => {
+    ready = done ? 'interactive' : 'loading';
+    if (!done) return;
+    document.dispatchEvent(new Event('DOMContentLoaded', {bubbles:true}));
+    ready = 'complete';
+    try {
+      const event = new Event('load');
+      globalThis.dispatchEvent(event);
+      const code = document.body?.getAttribute('onload');
+      if (code) new Function('event', code).call(globalThis, event);
+    } catch (error) {
+      console.error(error);
+    }
+  };
   globalThis.__dormerDispatch = (key, type, detail) => {
     const target = globalThis.__dormerNodes.find(n => n.key === key);
     if (!target) throw Error('Stale event target');
@@ -1059,7 +1196,7 @@
   };
 
   globalThis.__dormerTick = (nowMs, frame = true) => {
-    let fired = 0;
+    let fired = 0, deepest = 0;
     for (;;) {
       const timers = globalThis.__dormerTimers;
       let next = -1;
@@ -1071,17 +1208,20 @@
       if (++fired > 10000) throw RangeError('Timer budget exceeded');
       const t = timers[next];
       globalThis.__dormerClockMs = t.at;
+      deepest = Math.max(deepest, nesting = t.level);
       if (t.interval == null) timers.splice(next, 1);
-      else t.at += t.interval;
-      t.fn();
+      else t.at += ++t.level > 5 ? Math.max(4, t.interval) : t.interval;
+      if (typeof t.fn === 'function') t.fn(...t.args);
+      else new Function(String(t.fn))();
     }
     globalThis.__dormerClockMs = nowMs;
-    if (!frame) return fired;
-    const rafs = globalThis.__dormerRaf.splice(0);
-    for (const r of rafs) {
+    nesting = 0;
+    for (const r of frame ? globalThis.__dormerRaf.splice(0) : []) {
       fired++;
       r.fn(nowMs);
     }
+    // Promise callbacks run after this returns. They continue the timers that just fired.
+    nesting = deepest;
     return fired;
   };
 
@@ -1090,6 +1230,7 @@
     globalThis.__dormerOps = [];
     globalThis.__dormerConsole = [];
     dirty.clear();
+    nesting = 0;
   };
   globalThis.__dormerDrain = (value, fired) => {
     for (const reason of rejections.values()) emitConsole('error', ['Unhandled promise rejection', reason]);
