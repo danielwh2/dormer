@@ -123,20 +123,20 @@ with Session() as kit, kit.prepare(width=800, height=450) as tab:
 
 ## M4 Pro benchmarks
 
-The [Phase 1 run](BENCHMARKS.md) measured a 5.31 MB CLI and a 10.13 MB SDK ZIP. Scene opened and queried the local dashboard in 13.01 ms median from process launch. With no rasterization, one tab used 5.45 MB and five used 6.70 MB.
+The [Phase 1 run](BENCHMARKS.md) measured a 5.38 MB CLI and a 10.24 MB SDK ZIP. Scene opened and queried the local dashboard in 15.21 ms median from process launch. With no rasterization, one tab used 5.51 MB and five used 6.94 MB.
 
 | Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, new frame, ms | After capture, MB |
 | --- | ---: | ---: | ---: | ---: |
-| Scene | 19.41 | 8.92 | 5.04 | 28.37 |
-| WebKit | 205.70 | 14.52 | 6.97 | 61.04 |
-| Chromium | 113.57 | 32.46 | 18.18 | 79.93 |
-| Electron | 267.66 | 30.52 | 16.88 | 132.25 |
+| Scene | 19.69 | 9.12 | 5.07 | 27.88 |
+| WebKit | 205.81 | 15.33 | 7.01 | 61.56 |
+| Chromium | 114.10 | 33.46 | 18.52 | 79.52 |
+| Electron | 268.97 | 31.63 | 17.20 | 132.31 |
 
 All four load the same local file. Scene draws a new frame for every repeat here. When nothing changed it returns its last PNG in 0.94 ms. Chromium and Electron run with frame limits off and `optimizeForSpeed` PNGs, the [fastest settings found](BENCHMARKS.md#rival-settings). Earlier versions of this table used slower ones. See the [raw samples](bench/receipts.json).
 
-A 12-tile sheet from a 5 minute 4K video takes 349 ms including launch, against 1274 ms for FFmpeg's fastest exact command. HTML to HEVC video beats parallel Chromium pages plus FFmpeg by 1.2 to 2.3 times.
+A 12-tile sheet from a 5 minute 4K video takes 354 ms including launch, against 1313 ms for FFmpeg's fastest exact command. HTML to HEVC video beats parallel Chromium pages plus FFmpeg by 1.2 to 2.2 times.
 
-**Where Dormer loses:** Chromium is faster than Dormer's WebKit at launch (114 against 206 ms) and at a full launch, click and capture run (133 against 224 ms). FFmpeg is faster for one cold frame at 720p (49 against 71 ms) and at 1080p (81 against 84 ms). HTML to H.264 above 1080p is slower than Chromium with a CPU encoder. File transcodes are within about 1% of FFmpeg, which is slightly ahead. [All results and settings](BENCHMARKS.md).
+**Where Dormer loses:** Chromium is faster than Dormer's WebKit at launch (114 against 206 ms) and at a full launch, click and capture run (143 against 247 ms). FFmpeg is faster for one cold frame at 720p (50 against 78 ms) and at 1080p (83 against 90 ms). HTML to H.264 above 1080p is slower than Chromium with a CPU encoder. File transcodes are within about 2% of FFmpeg, which is slightly ahead. [All results and settings](BENCHMARKS.md).
 
 ## Build from source
 
@@ -160,6 +160,7 @@ make phase1      # Full verification, layout comparisons and benchmark receipts.
 ## Honest limits
 
 - The packaged SDK targets Apple Silicon with macOS 14+. WebKit needs a logged-in desktop session. Scene has limited DOM, CSS and locale coverage. Use trusted local files only.
+- Scene draws no list bullets, underlines, strike-through or select arrows, and `<b>` starts a new line. Table cells cannot span rows. A missing local image or stylesheet stops the page from opening.
 - Cookie writes (`preview_set_cookies`) are scoped to `dormer_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
 - In WebKit, clicks, double-clicks, key presses, wheel scrolls, and file uploads dispatch native OS responder events (`isTrusted === true`); `hover` (unless `native: true`), `right_click`, `type`, and `select_option` default to DOM events.
 - Background focus/visibility tests sample across actions rather than intercepting every WindowServer frame, so sub-millisecond transient flashes cannot be mathematically ruled out.

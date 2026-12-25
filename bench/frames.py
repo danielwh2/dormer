@@ -65,7 +65,8 @@ def exact(image, clip, times):
         size = 'crop=320:180:%d:%d,' % (i % 4*320, i//4*202) if len(times) > 1 else ''
         scale = 'scale=320:180,' if len(times) > 1 else ''
         graph = f'[0:v]{size}format=gray,split=3[a0][a1][a2];[1:v]{scale}format=gray,split=3[b0][b1][b2];'
-        graph += ';'.join(f'[b{k}]select=eq(n\\,{k})[c{k}];[a{k}][c{k}]ssim=stats_file={image}.{k}[o{k}]' for k in range(3))
+        # Both sides at time zero. A later clip frame only sometimes paired with the still.
+        graph += ';'.join(f'[b{k}]select=eq(n\\,{k}),setpts=0[c{k}];[a{k}][c{k}]ssim=stats_file={image}.{k}[o{k}]' for k in range(3))
         sp.run([*FF, '-y', '-i', image, '-ss', f'{times[i]-1/30:.6f}', '-t', '0.1', '-i', clip, '-filter_complex', graph,
                 *[v for k in range(3) for v in ('-map', f'[o{k}]', '-frames:v', '1', '-f', 'null', '-')]], check=True)
         scores = [float(re.search(r'All:([0-9.]+)', Path(f'{image}.{k}').read_text())[1]) for k in range(3)]
