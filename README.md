@@ -4,10 +4,8 @@
   <strong>A deterministic rendering engine in Rust, with WebKit views and hardware media for macOS.</strong>
 </p>
 
-<p align="center">Formerly Blood Native Kit.</p>
-
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.0.0-18191b?style=flat-square&labelColor=26282d" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/version-2.0.0--preview.1-18191b?style=flat-square&labelColor=26282d" alt="Version 2.0.0-preview.1" />
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-18191b?style=flat-square&labelColor=26282d" alt="macOS 14+ Apple Silicon" />
   <img src="https://img.shields.io/badge/tools-30%20native-18191b?style=flat-square&labelColor=26282d" alt="30 Native Tools" />
   <img src="https://img.shields.io/badge/core-Blood%20%2B%20Rust%20%2B%20ObjC-18191b?style=flat-square&labelColor=26282d" alt="Blood, Rust and Objective-C" />
@@ -23,6 +21,9 @@
 </p>
 
 ---
+
+> [!WARNING]
+> **Dormer is in early alpha.** It will keep getting better, but expect bugs and breaking changes for now. If something goes wrong, please [open an issue](../../issues).
 
 Use WebKit for remote sites and embedded web views. Use the experimental Rust Scene backend for trusted local HTML that needs a controllable clock, replayable forks or layout inspection without a screenshot. Both use the same Blood contracts and ship in the SDK.
 
