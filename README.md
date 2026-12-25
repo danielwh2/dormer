@@ -123,20 +123,20 @@ with Session() as kit, kit.prepare(width=800, height=450) as tab:
 
 ## M4 Pro benchmarks
 
-The [Phase 1 run](BENCHMARKS.md) measured a 5.28 MB CLI and a 10.10 MB SDK ZIP. Scene opened and queried the local dashboard in 13.70 ms median from process launch. With no rasterization, one tab used 5.47 MB and five used 6.69 MB.
+The [Phase 1 run](BENCHMARKS.md) measured a 5.31 MB CLI and a 10.13 MB SDK ZIP. Scene opened and queried the local dashboard in 13.01 ms median from process launch. With no rasterization, one tab used 5.45 MB and five used 6.70 MB.
 
 | Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, new frame, ms | After capture, MB |
 | --- | ---: | ---: | ---: | ---: |
-| Scene | 19.45 | 8.84 | 4.99 | 27.98 |
-| WebKit | 207.72 | 14.74 | 7.08 | 61.01 |
-| Chromium | 114.78 | 32.90 | 18.27 | 79.46 |
-| Electron | 273.87 | 30.40 | 16.89 | 132.38 |
+| Scene | 19.41 | 8.92 | 5.04 | 28.37 |
+| WebKit | 205.70 | 14.52 | 6.97 | 61.04 |
+| Chromium | 113.57 | 32.46 | 18.18 | 79.93 |
+| Electron | 267.66 | 30.52 | 16.88 | 132.25 |
 
-All four load the same local file. Scene draws a new frame for every repeat here. When nothing changed it returns its last PNG in 0.92 ms. Chromium and Electron run with frame limits off and `optimizeForSpeed` PNGs, the [fastest settings found](BENCHMARKS.md#rival-settings). Earlier versions of this table used slower ones. See the [raw samples](bench/receipts.json).
+All four load the same local file. Scene draws a new frame for every repeat here. When nothing changed it returns its last PNG in 0.94 ms. Chromium and Electron run with frame limits off and `optimizeForSpeed` PNGs, the [fastest settings found](BENCHMARKS.md#rival-settings). Earlier versions of this table used slower ones. See the [raw samples](bench/receipts.json).
 
-A 12-tile sheet from a 5 minute 4K video takes 345 ms including launch, against 1289 ms for FFmpeg's fastest exact command. HTML to HEVC video beats parallel Chromium pages plus FFmpeg by 1.2 to 2.3 times.
+A 12-tile sheet from a 5 minute 4K video takes 349 ms including launch, against 1274 ms for FFmpeg's fastest exact command. HTML to HEVC video beats parallel Chromium pages plus FFmpeg by 1.2 to 2.3 times.
 
-**Where Dormer loses:** Chromium is faster than Dormer's WebKit at launch (115 against 208 ms) and at a full launch, click and capture run (136 against 234 ms). FFmpeg is faster for one cold frame at 720p (49 against 73 ms) and at 1080p (82 against 88 ms). HTML to H.264 above 1080p is slower than Chromium with a CPU encoder. File transcodes are within about 1% of FFmpeg, which is slightly ahead. [All results and settings](BENCHMARKS.md).
+**Where Dormer loses:** Chromium is faster than Dormer's WebKit at launch (114 against 206 ms) and at a full launch, click and capture run (133 against 224 ms). FFmpeg is faster for one cold frame at 720p (49 against 71 ms) and at 1080p (81 against 84 ms). HTML to H.264 above 1080p is slower than Chromium with a CPU encoder. File transcodes are within about 1% of FFmpeg, which is slightly ahead. [All results and settings](BENCHMARKS.md).
 
 ## Build from source
 

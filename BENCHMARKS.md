@@ -1,14 +1,14 @@
 # Phase 1 measurements
 
-The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.2 and Python 3.9.6. All sizes use decimal MB. The release CLI measured 5,278,099 bytes, the dylib 5,046,220 bytes and the SDK ZIP 10,104,933 bytes. The dashboard, click, tab, memory, media and video results on this page all come from that one build. The [earlier WebKit-only receipts](bench/receipts-v2.json) describe a different build. So do the Metal, Lightpanda and other checks near the end, which have not been repeated.
+The [complete run](bench/receipts.json) used Apple M4 Pro, macOS 27.2.1, SDK 27.2 and Python 3.9.6. All sizes use decimal MB. The release CLI measured 5,313,699 bytes, the dylib 5,062,764 bytes and the SDK ZIP 10,130,528 bytes. The dashboard, click, tab, memory, media and video results on this page all come from that one build. The [earlier WebKit-only receipts](bench/receipts-v2.json) describe a different build. So do the Metal, Lightpanda and other checks near the end, which have not been repeated.
 
 ## Where Dormer loses
 
-- **Clicking in a real browser page.** Launch, inspect, click and capture took 234 ms in Dormer's WebKit and 136 ms in Chromium.
-- **WebKit launch.** WebKit took 208 ms to its first PNG and Chromium 115 ms. Only Scene launches faster, and it opens trusted local files only.
-- **One cold frame from a 720p or 1080p video.** FFmpeg took 49 ms against 73 ms at 720p, and 82 ms against 88 ms at 1080p. At 1080p that makes FFmpeg 4 to 7% faster across the two clips.
+- **Clicking in a real browser page.** Launch, inspect, click and capture took 224 ms in Dormer's WebKit and 133 ms in Chromium.
+- **WebKit launch.** WebKit took 206 ms to its first PNG and Chromium 114 ms. Only Scene launches faster, and it opens trusted local files only.
+- **One cold frame from a 720p or 1080p video.** FFmpeg took 49 ms against 71 ms at 720p, and 81 ms against 84 ms at 1080p. At 1080p that makes FFmpeg 1 to 3% faster across the two clips.
 - **H.264 above 1080p from HTML.** Parallel Chromium pages with a CPU encoder were up to 1.8 times faster.
-- **File transcodes.** FFmpeg was 1.1% faster for H.264 and 0.7% for HEVC, which is close to a tie.
+- **File transcodes.** FFmpeg was 0.3% faster for H.264 and 1.2% for HEVC, which is close to a tie.
 
 ## Reproduce
 
@@ -24,14 +24,14 @@ The seeded audit requires the specific nodes for an overlapping pair, clipped te
 
 | Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, new frame, ms | After capture, MB |
 | --- | ---: | ---: | ---: | ---: |
-| Scene | 19.45 | 8.84 | 4.99 | 27.98 |
-| WebKit | 207.72 | 14.74 | 7.08 | 61.01 |
-| Chromium | 114.78 | 32.90 | 18.27 | 79.46 |
-| Electron | 273.87 | 30.40 | 16.89 | 132.38 |
+| Scene | 19.41 | 8.92 | 5.04 | 28.37 |
+| WebKit | 205.70 | 14.52 | 6.97 | 61.04 |
+| Chromium | 113.57 | 32.46 | 18.18 | 79.93 |
+| Electron | 267.66 | 30.52 | 16.88 | 132.25 |
 
 Twelve trials per engine rotate the order, so each runs in every position three times. Each uses a fresh process and the same 60-card HTML file at 800×450 CSS px, read from local disk by every engine. Timings include driver communication, JSON decoding and a 1600×900 PNG. System caches stay warm. Prepared runs start a fresh process on a blank local page, capture it, then time navigation through receipt of the next PNG. Each driver checks the decoded pixel hash against its own initial capture. Chromium and Electron draw identical pixels. Scene and WebKit differ from them and from each other.
 
-**Repeat PNG has two Scene results.** Asked again for an unchanged frame, Scene returns its last PNG in 0.92 ms. The table does not use that number. It steps the clock before every capture, which forces a new frame to be drawn, and times both requests. Each repeat figure pools 96 captures. A [separate C ABI test](bench/scene-receipts.json) without the command line in between took 4.78 ms per new frame, excluding the clock step. The first render after a query took 7.04 ms in that already loaded process. Fork, CSS edit, query and diff took 4.55 ms median over eight trials. The source stayed unchanged.
+**Repeat PNG has two Scene results.** Asked again for an unchanged frame, Scene returns its last PNG in 0.94 ms. The table does not use that number. It steps the clock before every capture, which forces a new frame to be drawn, and times both requests. Each repeat figure pools 96 captures. A [separate C ABI test](bench/scene-receipts.json) without the command line in between took 4.72 ms per new frame, excluding the clock step. The first render after a query took 6.01 ms in that already loaded process. Fork, CSS edit, query and diff took 4.72 ms median over eight trials. The source stayed unchanged.
 
 **Correction.** Earlier versions of this table ran the rivals on slow settings and compared them with Scene's reused PNG. They listed Chromium at 177.81, 95.00 and 83.18 ms, Electron at 349.97, 117.60 and 99.24 ms, and WebKit navigation at 23.93 ms.
 
@@ -49,11 +49,11 @@ A Chromium process that has already shown this dashboard once navigates back to 
 
 ### Process launch and memory
 
-Twelve Scene launch-to-query samples ranged from 13.24 to 14.98 ms, median 13.70 ms. These include process creation, open and a 60-node query. One tab used 5.47 MB before drawing and five tabs used 6.69 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
+Twelve Scene launch-to-query samples ranged from 12.38 to 14.68 ms, median 13.01 ms. These include process creation, open and a 60-node query. One tab used 5.45 MB before drawing and five tabs used 6.70 MB. The driver submits the four additional opens together. One worker owns Scene state in each session.
 
 Physical footprint comes from `/usr/bin/footprint`. The post-capture sample waits 250 ms and includes child processes plus newly observed WebKit helpers. Other WebKit clients can affect attribution. Standalone Dormer registers `WebKitDebugAcceleratedDrawingEnabled=false`, an undocumented preference that WebKit may ignore. Use `DORMER_SYSTEM_DRAWING=1` to test system defaults.
 
-Five pages held at a loopback barrier used 102.86 MB in WebKit and 158.53 MB in Chromium. Chromium scales each tab over DevTools in this test, because its launch flag for 2× makes hidden tabs draw at full size and raised the total to 259 MB. The separate launch, inspect, trusted click and capture workflow took 234.49 ms and 135.70 ms respectively, so Chromium is 1.7 times faster there. Both use the settings above and twelve alternating trials. Scene input is synthetic and excluded from the trusted click comparison.
+Five pages held at a loopback barrier used 102.82 MB in WebKit and 158.43 MB in Chromium. Chromium scales each tab over DevTools in this test, because its launch flag for 2× makes hidden tabs draw at full size and raised the total to 259 MB. The separate launch, inspect, trusted click and capture workflow took 223.87 ms and 132.84 ms respectively, so Chromium is 1.7 times faster there. Both use the settings above and twelve alternating trials. Scene input is synthetic and excluded from the trusted click comparison.
 
 ## Media
 
@@ -68,10 +68,10 @@ The file workflow uses a separate 12-second, 1280×720 H.264 fixture with a keyf
 
 | File operation | Dormer, ms | FFmpeg, ms | Faster |
 | --- | ---: | ---: | --- |
-| One frame | 71.05 | 43.76 | FFmpeg, 1.6× |
-| 12-frame sheet | 106.43 | 108.98 | Tie, Dormer ahead by 2.4% |
-| H.264 | 894.63 | 884.86 | Tie, FFmpeg ahead by 1.1% |
-| HEVC | 641.28 | 636.66 | Tie, FFmpeg ahead by 0.7% |
+| One frame | 72.74 | 44.03 | FFmpeg, 1.7× |
+| 12-frame sheet | 106.98 | 108.86 | Tie, Dormer ahead by 1.8% |
+| H.264 | 893.66 | 891.43 | Tie, FFmpeg ahead by 0.3% |
+| HEVC | 640.45 | 633.01 | Tie, FFmpeg ahead by 1.2% |
 
 **Correction.** Earlier versions of this page showed Dormer more than three times faster than FFmpeg on contact sheets. That comparison was unfair. It ran FFmpeg with `-hwaccel videotoolbox`, which copied all 360 decoded frames back to the CPU. Plain CPU decoding is about five times faster on this clip. The old single frame test also left FFmpeg on its slower default PNG compression.
 
@@ -96,22 +96,22 @@ These results have their own [receipts](bench/video-receipts.json), recorded on 
 
 | Codec | Output | Page | Before | Dormer | Chromium + FFmpeg | Rival / Dormer | SSIM |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| H.264 | 1280×720 | dashboard | 2.78 | 2.24 | 3.05 | 1.36× | 0.9962 / 0.9956 |
-| H.264 | 1280×720 | motion | 2.65 | 2.22 | 2.59 | 1.17× | 0.9970 / 0.9965 |
-| H.264 | 1920×1080 | dashboard | 4.37 | 4.38 | 4.87 | 1.11× | 0.9952 / 0.9954 |
-| H.264 | 1920×1080 | motion | 4.34 | 4.36 | 5.05 | 1.16× | 0.9955 / 0.9956 |
-| H.264 | 2560×1440 | dashboard | 7.48 | 7.51 | 5.88 | **0.78×** | 0.9960 / 0.9964 |
-| H.264 | 2560×1440 | motion | 7.50 | 7.52 | 5.94 | **0.79×** | 0.9962 / 0.9960 |
-| H.264 | 3840×2160 | dashboard | 16.17 | 16.16 | 9.33 | **0.58×** | 0.9974 / 0.9976 |
-| H.264 | 3840×2160 | motion | 16.14 | 16.16 | 8.75 | **0.54×** | 0.9980 / 0.9977 |
-| HEVC | 1280×720 | dashboard | 2.57 | 1.51 | 3.56 | 2.35× | 0.9960 / 0.9957 |
-| HEVC | 1280×720 | motion | 2.50 | 1.51 | 3.47 | 2.29× | 0.9967 / 0.9966 |
-| HEVC | 1920×1080 | dashboard | 3.62 | 2.85 | 4.97 | 1.74× | 0.9955 / 0.9956 |
-| HEVC | 1920×1080 | motion | 3.16 | 2.85 | 5.09 | 1.78× | 0.9956 / 0.9961 |
-| HEVC | 2560×1440 | dashboard | 4.63 | 4.64 | 6.35 | 1.37× | 0.9963 / 0.9964 |
-| HEVC | 2560×1440 | motion | 4.63 | 4.65 | 6.42 | 1.38× | 0.9963 / 0.9967 |
-| HEVC | 3840×2160 | dashboard | 9.93 | 9.97 | 11.87 | 1.19× | 0.9976 / 0.9979 |
-| HEVC | 3840×2160 | motion | 9.96 | 10.00 | 12.10 | 1.21× | 0.9981 / 0.9983 |
+| H.264 | 1280×720 | dashboard | 2.78 | 2.24 | 3.14 | 1.41× | 0.9962 / 0.9956 |
+| H.264 | 1280×720 | motion | 2.65 | 2.21 | 2.58 | 1.17× | 0.9970 / 0.9965 |
+| H.264 | 1920×1080 | dashboard | 4.37 | 4.38 | 4.85 | 1.11× | 0.9952 / 0.9954 |
+| H.264 | 1920×1080 | motion | 4.34 | 4.36 | 4.81 | 1.10× | 0.9955 / 0.9956 |
+| H.264 | 2560×1440 | dashboard | 7.48 | 7.52 | 5.79 | **0.77×** | 0.9960 / 0.9964 |
+| H.264 | 2560×1440 | motion | 7.50 | 7.52 | 5.85 | **0.78×** | 0.9962 / 0.9961 |
+| H.264 | 3840×2160 | dashboard | 16.17 | 16.17 | 9.32 | **0.58×** | 0.9974 / 0.9976 |
+| H.264 | 3840×2160 | motion | 16.14 | 16.16 | 8.98 | **0.56×** | 0.9980 / 0.9975 |
+| HEVC | 1280×720 | dashboard | 2.57 | 1.53 | 3.47 | 2.27× | 0.9960 / 0.9957 |
+| HEVC | 1280×720 | motion | 2.50 | 1.51 | 3.49 | 2.31× | 0.9967 / 0.9966 |
+| HEVC | 1920×1080 | dashboard | 3.62 | 2.85 | 4.98 | 1.75× | 0.9955 / 0.9956 |
+| HEVC | 1920×1080 | motion | 3.16 | 2.85 | 5.14 | 1.80× | 0.9956 / 0.9961 |
+| HEVC | 2560×1440 | dashboard | 4.63 | 4.64 | 6.25 | 1.35× | 0.9963 / 0.9964 |
+| HEVC | 2560×1440 | motion | 4.63 | 4.66 | 6.41 | 1.38× | 0.9963 / 0.9967 |
+| HEVC | 3840×2160 | dashboard | 9.93 | 9.98 | 11.89 | 1.19× | 0.9976 / 0.9979 |
+| HEVC | 3840×2160 | motion | 9.96 | 9.99 | 12.10 | 1.21× | 0.9981 / 0.9983 |
 
 **Dormer loses at H.264 above 1080p.** It uses only the hardware encoder, which needs about 7.4 ms per 1440p H.264 frame with nothing to render. Its profile, entropy, speed and reordering settings made no difference, and neither did up to four sessions. The rival uses `libx264 ultrafast` on the CPU and has no such limit. HEVC takes the same encoder about 4.4 ms.
 
@@ -133,18 +133,18 @@ Cold, one process per job:
 
 | Job | Clip | Before | Dormer | FFmpeg | FFmpeg / Dormer |
 | --- | --- | ---: | ---: | ---: | ---: |
-| One frame | 720p, 12 s | 80 | 73 | 49 (seek) | **0.68×** |
-| One frame | 720p, 5 min | 81 | 70 | 50 (seek) | **0.71×** |
-| One frame | 1080p, 12 s | 111 | 88 | 82 (seek) | **0.93×** |
-| One frame | 1080p, 5 min | 111 | 85 | 82 (seek) | **0.96×** |
-| One frame | 4K, 12 s | 220 | 133 | 217 (seek) | 1.63× |
-| One frame | 4K, 5 min | 224 | 132 | 215 (seek) | 1.64× |
-| 12-tile sheet | 720p, 12 s | 166 | 108 | 121 (one pass) | 1.13× |
-| 12-tile sheet | 720p, 5 min | 197 | 122 | 240 (12 seeks) | 1.97× |
-| 12-tile sheet | 1080p, 12 s | 228 | 127 | 190 (one pass) | 1.49× |
-| 12-tile sheet | 1080p, 5 min | 261 | 155 | 388 (12 seeks) | 2.51× |
-| 12-tile sheet | 4K, 12 s | 576 | 296 | 571 (one pass) | 1.93× |
-| 12-tile sheet | 4K, 5 min | 668 | 345 | 1289 (12 seeks) | 3.74× |
+| One frame | 720p, 12 s | 80 | 71 | 49 (seek) | **0.69×** |
+| One frame | 720p, 5 min | 81 | 71 | 49 (seek) | **0.69×** |
+| One frame | 1080p, 12 s | 111 | 84 | 81 (seek) | **0.97×** |
+| One frame | 1080p, 5 min | 111 | 83 | 82 (seek) | **0.99×** |
+| One frame | 4K, 12 s | 220 | 132 | 216 (seek) | 1.64× |
+| One frame | 4K, 5 min | 224 | 132 | 215 (seek) | 1.63× |
+| 12-tile sheet | 720p, 12 s | 166 | 110 | 121 (one pass) | 1.11× |
+| 12-tile sheet | 720p, 5 min | 197 | 126 | 242 (12 seeks) | 1.92× |
+| 12-tile sheet | 1080p, 12 s | 228 | 127 | 189 (one pass) | 1.49× |
+| 12-tile sheet | 1080p, 5 min | 261 | 158 | 396 (12 seeks) | 2.51× |
+| 12-tile sheet | 4K, 12 s | 576 | 299 | 570 (one pass) | 1.91× |
+| 12-tile sheet | 4K, 5 min | 668 | 349 | 1274 (12 seeks) | 3.65× |
 
 FFmpeg runs its fastest exact command per case: a CPU seek with PNG level 1 and the Up filter, one pass with `select`, or twelve `-ss` inputs. VideoToolbox decoding took about three times as long or worse in separate trials.
 
@@ -152,22 +152,22 @@ Already running. FFmpeg's command line has no such mode, so the rival is [a resi
 
 | Job | Clip | Before | Dormer | libav | libav / Dormer |
 | --- | --- | ---: | ---: | ---: | ---: |
-| One frame | 720p, 12 s | 20 | 10 | 22 | 2.20× |
-| One frame | 720p, 5 min | 20 | 11 | 22 | 1.99× |
-| One frame | 1080p, 12 s | 49 | 21 | 53 | 2.53× |
+| One frame | 720p, 12 s | 20 | 10 | 22 | 2.23× |
+| One frame | 720p, 5 min | 20 | 10 | 22 | 2.17× |
+| One frame | 1080p, 12 s | 49 | 21 | 53 | 2.54× |
 | One frame | 1080p, 5 min | 50 | 21 | 53 | 2.51× |
-| One frame | 4K, 12 s | 162 | 67 | 163 | 2.43× |
-| One frame | 4K, 5 min | 160 | 67 | 164 | 2.43× |
-| 12-tile sheet | 720p, 12 s | 92 | 43 | 74 | 1.73× |
-| 12-tile sheet | 720p, 5 min | 117 | 56 | 75 | 1.34× |
-| 12-tile sheet | 1080p, 12 s | 150 | 69 | 124 | 1.81× |
-| 12-tile sheet | 1080p, 5 min | 184 | 85 | 128 | 1.50× |
-| 12-tile sheet | 4K, 12 s | 494 | 234 | 416 | 1.78× |
-| 12-tile sheet | 4K, 5 min | 599 | 282 | 417 | 1.48× |
+| One frame | 4K, 12 s | 162 | 67 | 162 | 2.42× |
+| One frame | 4K, 5 min | 160 | 67 | 165 | 2.45× |
+| 12-tile sheet | 720p, 12 s | 92 | 43 | 75 | 1.74× |
+| 12-tile sheet | 720p, 5 min | 117 | 57 | 75 | 1.32× |
+| 12-tile sheet | 1080p, 12 s | 150 | 67 | 123 | 1.83× |
+| 12-tile sheet | 1080p, 5 min | 184 | 86 | 128 | 1.49× |
+| 12-tile sheet | 4K, 12 s | 494 | 235 | 413 | 1.76× |
+| 12-tile sheet | 4K, 5 min | 599 | 285 | 421 | 1.48× |
 
 It decodes with 12 threads for one frame. For a sheet it uses one decoder per tile, all at once, and skips pictures nothing refers to, as Dormer does. Hardware decoding was slower.
 
-**Dormer loses on one cold frame at 720p**, and by 4 to 7% at 1080p. Launch takes 4 ms. Opening the first VideoToolbox decoder in a process takes about 45 ms because macOS starts a separate decoder service. FFmpeg decodes inside its own process.
+**Dormer loses on one cold frame at 720p**, and by 1 to 3% at 1080p. Launch takes 4 ms. Opening the first VideoToolbox decoder in a process takes about 45 ms because macOS starts a separate decoder service. FFmpeg decodes inside its own process.
 
 Output pixels match the earlier build exactly. The check covered single frames and sheets from 13 clips, including HEVC, HDR, rotated, variable rate and 300-frame keyframe gaps, and 480 decoded frames of HTML video.
 
