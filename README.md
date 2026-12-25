@@ -1,5 +1,7 @@
 <h1 align="center">Blood Native Kit</h1>
 
+> **Blood Native Kit is now called Dormer.** This branch is the older version. The preview is at [v2.0.0-preview.1](../../tree/v2.0.0-preview.1) and the site is [dormer.dev](https://dormer.dev).
+
 <p align="center">
   <strong>Zero-distraction background browser automation, embedded WebKit views, and Apple Silicon hardware media from one tiny macOS runtime.</strong>
 </p>
