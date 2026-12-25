@@ -183,6 +183,23 @@ def media(call, tmp, clip):
     assert center_gray(call('film_frames',path=path,frames=[14])['screenshot']) < 10
     sheet = call('film_frames',path=path,seconds=[1,0,1],columns=3,maxSize=160)
     assert sheet['screenshot']['width']==480 and sheet['text'].startswith('1.000 s, 0.000 s')
+    # Every frame is brighter than the one before. A skipped reference or wrong keyframe changes a tile.
+    order = [47,3,31,9,10,58,22,0]
+    for codec in ('libx264','libx265'):
+        ramp = str(tmp/(codec+'.mp4'))
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=s=640x360:r=30:d=2,geq=lum=16+N*3:cb=128:cr=128',
+            '-c:v',codec,'-g','15','-bf','3','-pix_fmt','yuv420p','-tag:v','hvc1' if codec=='libx265' else 'avc1',
+            '-x265-params' if codec=='libx265' else '-x264-params','log-level=none' if codec=='libx265' else 'b-pyramid=normal',ramp],
+            check=True,timeout=30)
+        # A repeated time takes AVFoundation's general path. Both paths must agree.
+        seen = []
+        for frames in (order,[*order,47]):
+            data = base64.b64decode(call('film_frames',path=ramp,frames=frames,columns=9,maxSize=160)['screenshot']['data'])
+            pixels = subprocess.check_output(['ffmpeg','-v','error','-i','pipe:0','-vf','format=gray','-f','rawvideo','-'],
+                                             input=data,timeout=10)
+            seen.append([pixels[45*len(frames)*160+i*160+80] for i in range(len(order))])
+        ranked = [t for _,t in sorted(zip(order,seen[0]))]
+        assert seen[0] == seen[1] and all(a < b for a,b in zip(ranked,ranked[1:])), (codec,seen)
     out = str(tmp/'sheet.png')
     call('film_frames',path=path,count=4,output=out)
     assert cli('media_probe',path=out)['type']=='image'

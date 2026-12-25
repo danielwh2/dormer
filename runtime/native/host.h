@@ -27,6 +27,6 @@ NSData *Encoded(Object result);
 NSView *DMRView(NSString *tab);
 Object PrepareSceneFrames(Object args);
 Object MediaCall(NSString *name, Object args);
-NSData *DMRSnapshotPNG(CGImageRef image);
+NSData *DMRSnapshotPNG(CGImageRef image, BOOL video);
 Object Snapshot(CGImageRef image, NSString *path, NSString *caption);
-Object PNG(CGImageRef image, NSString *path, NSString *caption);
+Object VideoImage(CGImageRef image, NSString *path, NSString *caption);

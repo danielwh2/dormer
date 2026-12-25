@@ -40,7 +40,7 @@ static Object DeliverPNG(CGImageRef image, NSData *data, NSString *path, NSStrin
         @"mimeType":@"image/png", @"width":width, @"height":height}};
 }
 
-Object PNG(CGImageRef image, NSString *path, NSString *caption) {
+static Object PNG(CGImageRef image, NSString *path, NSString *caption) {
     if (!image) return Failure(@"Missing image");
     NSMutableData *data = [NSMutableData data];
     // Skip the per-row PNG filter search. Deflate still compresses the original pixels.
@@ -57,11 +57,13 @@ Object PNG(CGImageRef image, NSString *path, NSString *caption) {
     return DeliverPNG(image,data,path,caption);
 }
 
-Object Snapshot(CGImageRef image, NSString *path, NSString *caption) {
-    NSData *data = DMRSnapshotPNG(image);
-    if (!data) return PNG(image,path,caption);
+static Object FastPNG(CGImageRef image, NSString *path, NSString *caption, BOOL video) {
+    NSData *data = DMRSnapshotPNG(image,video);
+    if (!data || (!path && data.length > inlineLimit)) return PNG(image,path,caption);
     return DeliverPNG(image,data,path,caption);
 }
+Object Snapshot(CGImageRef image, NSString *path, NSString *caption) { return FastPNG(image,path,caption,NO); }
+Object VideoImage(CGImageRef image, NSString *path, NSString *caption) { return FastPNG(image,path,caption,YES); }
 
 // Exactly one pending buffer per calling thread. A short read never repeats a command.
 static NSString *const Slot = @"dormer.response.v1";
