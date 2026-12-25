@@ -90,6 +90,60 @@ fn json_children(dom: &DomArena, id: NodeId) -> Value {
         .collect()
 }
 
+/// Build a script's tree under `parent`: text, or [tag, attributes, children] items, unparsed
+/// markup, or the ID of an element in `dom` whose text is still there.
+fn build_children(
+    dom: &DomArena,
+    out: &mut DomArena,
+    parent: NodeId,
+    children: &Value,
+) -> Result<(), &'static str> {
+    const INVALID: &str = "Invalid script tree";
+    if let Some(markup) = children.as_str() {
+        let part = DomArena::parse_fragment_html(markup, out.tag_name(parent).ok_or(INVALID)?)?;
+        let root = part.find_first_tag("html").ok_or(INVALID)?;
+        for &child in &part.nodes[root].children {
+            out.import_subtree(&part, child, parent);
+        }
+        return Ok(());
+    }
+    if let Some(id) = children.as_u64() {
+        let text = out.create_text(&dom.text_content(id as usize));
+        out.append_child(parent, text);
+        return Ok(());
+    }
+    let mut run = String::new();
+    // The empty item flushes the last run. Neighbouring text becomes one node, as parsing does.
+    for child in children
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .chain([&Value::Null])
+    {
+        if let Some(text) = child.as_str() {
+            run.push_str(text);
+            continue;
+        }
+        if !run.is_empty() {
+            let text = out.create_text(&std::mem::take(&mut run));
+            out.append_child(parent, text);
+        }
+        if child.is_null() {
+            break;
+        }
+        let tag = child[0].as_str().ok_or(INVALID)?;
+        let attrs = child[1].as_object().ok_or(INVALID)?;
+        let attrs = attrs
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect();
+        let id = out.create_element(tag, attrs);
+        out.append_child(parent, id);
+        build_children(dom, out, id, &child[2])?;
+    }
+    Ok(())
+}
+
 impl SceneTab {
     fn new(
         tab_id: &str,
@@ -219,9 +273,11 @@ impl SceneTab {
                     _ => None,
                 })
                 .collect();
+            let text_held =
+                matches!(tag, "style" | "script") && !self.dom.nodes[id].children.is_empty();
             let mut node = json!({
                 "key": key, "domId": id, "parentId": self.dom.nodes[id].parent, "tag": tag, "id": self.dom.attr(id, "id").unwrap_or(""),
-                "children":children, "attrs": self.dom.attrs(id),
+                "children":children, "textHeld": text_held, "attrs": self.dom.attrs(id),
                 "box": { "x": b.x, "y": b.y, "width": b.w, "height": b.h },
             });
             if tag == "html" {
@@ -232,6 +288,8 @@ impl SceneTab {
         }
         // A retained JS callback must not keep replaced DOM arenas alive.
         let weak = Arc::downgrade(&self.dom);
+        let texts = weak.clone();
+        js.bind_text(Box::new(move |id| Some(texts.upgrade()?.text_content(id))))?;
         js.bind_selector(Box::new(move |selector, pending| {
             let pending = pending.map(|rows| serde_json::from_str(&rows).map(DomArena::from_rows));
             let (dom, first) = match pending {
@@ -292,7 +350,22 @@ impl SceneTab {
         if out.ops.len() > 4096 {
             return Err("DOM mutation limit exceeded".into());
         }
+        // Build every tree first. A moved style's text sits in a parent that an earlier change clears.
+        let mut trees = Vec::with_capacity(out.ops.len());
         for op in &out.ops {
+            let parent = self.by_key.get(op["key"].as_str().unwrap_or(""));
+            let tag = parent.and_then(|&id| self.dom.tag_name(id));
+            trees.push(match tag.filter(|_| op["op"] == "set_children") {
+                Some(tag) => {
+                    let mut tree = DomArena::new();
+                    let root = tree.create_element(tag, BTreeMap::new());
+                    build_children(&self.dom, &mut tree, root, &op["value"])?;
+                    Some((tree, root))
+                }
+                None => None,
+            });
+        }
+        for (op, tree) in out.ops.iter().zip(trees) {
             let kind = op["op"].as_str().unwrap_or("");
             let value = op["value"].as_str().unwrap_or("");
             if kind == "history" {
@@ -322,13 +395,16 @@ impl SceneTab {
             }
             match kind {
                 "set_text" => dom.set_text_content(id, value),
-                "set_inner_html" => dom.replace_children_from_html(id, value)?,
+                "set_children" => {
+                    let (tree, root) = tree.ok_or("Invalid fragment parent")?;
+                    dom.replace_children(id, &tree, root)?;
+                }
                 "set_style" => dom.set_style_prop(id, op["prop"].as_str().unwrap_or(""), value),
                 "remove_attr" => dom.remove_attr(id, op["name"].as_str().unwrap_or("")),
                 "set_attr" => dom.set_attr(id, op["name"].as_str().unwrap_or(""), value),
                 _ => {}
             }
-            if matches!(kind, "set_inner_html" | "set_text") {
+            if matches!(kind, "set_children" | "set_text") {
                 self.by_key.retain(|_, id| dom.tag_name(*id).is_some());
             }
         }
@@ -2345,6 +2421,131 @@ mod tests {
         );
         let r = e.call("preview_evaluate", &json!({"expression":"[k === document.querySelector('[data-k=v]'), k.textContent, k.getBoundingClientRect().width]"}));
         assert_eq!(r["value"], json!([true, "hit", 33]), "{r}");
+    }
+
+    /// Run each step as its own turn and return the last value.
+    fn turns(e: &mut EngineState, steps: &[&str]) -> Value {
+        let mut last = Value::Null;
+        for step in steps {
+            let code = format!("(() => {{ {step} }})()");
+            let r = e.call("preview_evaluate", &json!({"expression":code}));
+            assert!(r["error"].is_null(), "{step}: {r}");
+            last = r["value"].clone();
+        }
+        last
+    }
+
+    const SIZE: &str = "const b = document.getElementById('w').getBoundingClientRect(); return [b.width, b.height]";
+
+    #[test]
+    fn page_changes_keep_existing_style_text() {
+        let page = |head: &str| {
+            let mut e = page_with("<style>#w{height:33px}</style><p id=w>a</p><i id=x></i>");
+            let setup = format!("document.head.innerHTML = {}", json!(head));
+            turns(&mut e, &[&setup]);
+            e
+        };
+        let sheet = "<style id=s>#w{width:77px;margin:0}</style>";
+        let mut lost = Vec::new();
+        for steps in [
+            &["const s = document.createElement('style'); s.textContent = 'i{color:red}'; document.head.appendChild(s)"][..],
+            &["const s = document.createElement('style'); s.appendChild(document.createTextNode('i{color:red}')); document.head.appendChild(s)"],
+            &["document.head.appendChild(document.createElement('meta'))"],
+            &["document.body.appendChild(document.createElement('b'))", "document.body.appendChild(document.createElement('b'))"],
+            &["document.body.prepend(document.createElement('b'))"],
+            &["document.body.insertBefore(document.createElement('b'), document.getElementById('w'))"],
+            &["document.getElementById('x').remove()"],
+            &["document.body.appendChild(document.getElementById('s'))"],
+            &["globalThis.s = document.getElementById('s'); s.remove()", "return 1", "document.head.appendChild(s)"],
+            &["globalThis.s = document.getElementById('s'); s.remove(); document.head.appendChild(s)"],
+            &["document.documentElement.appendChild(document.createElement('b'))"],
+            &["document.getElementById('s').textContent += 'i{color:red}'"],
+            &["document.getElementById('s').appendChild(document.createTextNode('i{color:red}'))"],
+            &["globalThis.t = document.getElementById('s').firstChild; if (t) t.data += 'i{color:red}'", "if (t) t.data += 'b{color:red}'"],
+            &["document.getElementById('s').setAttribute('data-x', '1')", "document.head.appendChild(document.createElement('meta'))"],
+        ] {
+            let mut e = page(sheet);
+            turns(&mut e, steps);
+            let size = turns(&mut e, &[SIZE]);
+            if size != json!([77, 33]) {
+                lost.push(format!("{size} {steps:?}"));
+            }
+        }
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
+        // A library that keeps the text node of its own sheet and adds rules to it.
+        let mut e = page("");
+        let library = [
+            "const s = document.createElement('style'); globalThis.t = document.createTextNode(' '); s.appendChild(t); document.head.appendChild(s)",
+            "t.data += '#w{width:77px;margin:0}'",
+            "document.body.appendChild(document.createElement('b'))",
+            "t.data += 'i{color:red}'",
+            SIZE,
+        ];
+        assert_eq!(turns(&mut e, &library), json!([77, 33]));
+        // Removing or replacing a sheet still works.
+        for (step, width) in [
+            ("document.getElementById('s').remove()", None),
+            ("document.getElementById('s').textContent = ''", None),
+            (
+                "document.getElementById('s').textContent = '#w{width:50px}'",
+                Some(50),
+            ),
+            (
+                "document.getElementById('s').innerHTML = '#w{width:50px}'",
+                Some(50),
+            ),
+        ] {
+            let mut e = page(sheet);
+            let size = turns(
+                &mut e,
+                &[
+                    step,
+                    "document.head.appendChild(document.createElement('meta'))",
+                    SIZE,
+                ],
+            );
+            assert_eq!(size[0] == 77, false, "{step}");
+            assert!(width.is_none_or(|w| size[0] == w), "{step}: {size}");
+        }
+    }
+
+    #[test]
+    fn page_changes_keep_what_markup_cannot_carry() {
+        let html = r#"<script type="application/json" id=d>{"a":"<b>&amp;"}</script><style id=s>u > b{}</style><pre id=p></pre><p id=q>hi</p><table id=t></table>"#;
+        let add = "document.body.appendChild(document.createElement('i'))";
+        let read = "const d = document.getElementById('d'); return [d.textContent, d.firstChild?.data, document.getElementById('s').outerHTML]";
+        let data = r#"{"a":"<b>&amp;"}"#;
+        let kept = json!([data, data, r#"<style id="s">u > b{}</style>"#]);
+        let mut e = page_with(html);
+        assert_eq!(turns(&mut e, &[read]), kept);
+        assert_eq!(turns(&mut e, &[add, add, read]), kept);
+        let mut e = page_with(html);
+        assert_eq!(turns(&mut e, &[add, read]), kept);
+        // Code stays out of the text a person can read.
+        assert_eq!(turns(&mut e, &["return document.body.innerText"]), "hi");
+        // Trees that a script can build and an HTML parser would rearrange.
+        let build = r"const [p, q, t] = ['p','q','t'].map(id => document.getElementById(id)); p.textContent = '\n\nx'; const d = document.createElement('div'); d.id = 'in'; q.appendChild(d); const r = document.createElement('tr'); r.id = 'r'; t.appendChild(r)";
+        let shape = "return [document.getElementById('in').parentNode.id, document.getElementById('r').parentNode.id, document.getElementById('p').textContent]";
+        assert_eq!(
+            turns(&mut e, &[build, add, add, shape]),
+            json!(["q", "t", "\n\nx"])
+        );
+    }
+
+    #[test]
+    fn a_page_script_that_adds_elements_keeps_the_page_styles() {
+        let root = std::env::temp_dir().join(format!("dormer-styles-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("index.html"), "<style>#w{width:77px;height:33px;margin:0}</style><body><p id=w>a</p><script>const s = document.createElement('style'); s.textContent = 'i{color:red}'; document.head.appendChild(s); document.body.appendChild(document.createElement('i'));</script><script>document.body.appendChild(document.createElement('b'))</script>").unwrap();
+        let mut e = EngineState::new();
+        let opened = e.call(
+            "preview_open",
+            &json!({"url":"kit://app/index.html","root":root,"clock":"manual"}),
+        );
+        assert!(opened["error"].is_null(), "{opened}");
+        let size = turns(&mut e, &[SIZE]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(size, json!([77, 33]));
     }
 
     #[test]

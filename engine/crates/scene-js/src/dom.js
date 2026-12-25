@@ -679,6 +679,27 @@
     get outerHTML() { return escape(this.data); }
   }
   const cssName = prop => String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+  // Style and script text stays in the engine until a script reads it. It can be megabytes.
+  const held = new Set();
+  function hold(el) {
+    held.add(el);
+    const settle = value => {
+      held.delete(el);
+      Object.defineProperty(el, 'childNodes', {value, writable:true, enumerable:true, configurable:true});
+      return value;
+    };
+    Object.defineProperty(el, 'childNodes', {set:settle, enumerable:true, configurable:true, get() {
+      const text = new Text(globalThis.__dormerText(el.domId));
+      text.parentNode = el;
+      return settle([text]);
+    }});
+  }
+  // A tree for the engine: text, or [tag, attributes, children]. An HTML parser could rearrange markup.
+  // Children are an array, unparsed markup, or the ID of the element whose text the engine still holds.
+  const childTree = el => held.has(el) ? el.domId : el.raw ?? el.childNodes.map(n =>
+    n.nodeType === 3 ? n.data : [validateName(n.localName), n.attrs, childTree(n)]);
+  const readable = node => node.nodeType === 3 ? node.data : node.childNodes
+    .filter(n => n.localName !== 'style' && n.localName !== 'script').map(readable).join('');
   function classListOf(el) {
     const tokens = () => new Set(el.className.split(/\s+/).filter(Boolean));
     const change = (add, names) => {
@@ -788,7 +809,7 @@
         supports: value => this.localName === 'link' && value === 'modulepreload' && modulePreload,
       };
     }
-    get innerText() { return this.textContent; }
+    get innerText() { return readable(this); }
     set innerText(value) { this.textContent = value; }
     get style() { return this.styles ||= styleOf(this); }
     getAttribute(name) { return this.attrs[String(name).toLowerCase()] ?? null; }
@@ -866,6 +887,7 @@
     for (let node; node = stack.pop();) {
       found.push(node);
       if (node.raw != null) parseMarkup(node);
+      if (held.has(node)) continue;
       const children = node.childNodes;
       for (let i = children.length; i--;) if (children[i].nodeType === 1) stack.push(children[i]);
     }
@@ -974,11 +996,16 @@
     const byId = new Map();
     document._next = 0;
     document._parts = [];
+    const unread = new Set(held);
+    held.clear();
     for (const [i,n] of nodes.entries()) {
       const parent = byId.get(n.parentId) || document;
       while (parent.childNodes[parent._next]?.nodeType === 3) parent._next++;
       const prev = parent.childNodes[parent._next++];
       const el = prev?.localName === n.tag ? prev : new Element(n.tag);
+      // A script that already read or wrote this text keeps its own nodes.
+      const known = el === prev && el.raw == null && !unread.has(el);
+      el._text = !n.textHeld ? 'listed' : known ? 'known' : 'held';
       el.parentNode = parent;
       el.key = n.key;
       el.domId = n.domId;
@@ -1002,6 +1029,8 @@
     for (const el of nodes) {
       const parts = el._parts;
       el._parts = null;
+      if (el._text === 'held') hold(el);
+      if (el._text !== 'listed') continue;
       // Native parsing can coalesce adjacent text nodes. Keep framework-owned
       // text objects when the existing ordered content already matches.
       const current = [];
@@ -1065,11 +1094,13 @@
   globalThis.__dormerDrain = (value, fired) => {
     for (const reason of rejections.values()) emitConsole('error', ['Unhandled promise rejection', reason]);
     rejections.clear();
+    // The engine drops a removed element's text on commit, and a script can still put it back.
+    for (const el of held) if (!el.isConnected) el.childNodes;
     for (const parent of dirty) {
-      // A dirty ancestor's markup already holds this node. Its patch would reuse arena ids first.
+      // A dirty ancestor's tree already holds this node. Its patch would reuse arena ids first.
       let p = parent.parentNode;
       while (p && !dirty.has(p)) p = p.parentNode;
-      if (!p && parent.isConnected) parent.emit('set_inner_html', {value:parent.innerHTML});
+      if (!p && parent.isConnected) parent.emit('set_children', {value:childTree(parent)});
     }
     dirty.clear();
     const ops = globalThis.__dormerOps.splice(0);

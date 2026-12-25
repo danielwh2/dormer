@@ -31,6 +31,8 @@ pub struct JsEvalOutput {
 pub type SelectNodes = Box<dyn Fn(String, Option<String>) -> Option<Vec<usize>>>;
 /// Context tag and markup to JSON children: text, or [tag, attributes, children].
 pub type ParseHtml = Box<dyn Fn(String, String) -> Option<String>>;
+/// Node ID to the text of a style or script element.
+pub type ReadText = Box<dyn Fn(usize) -> Option<String>>;
 pub type LoadModule = Box<dyn Fn(&str, &str) -> Result<(String, String), String>>;
 
 pub trait JsEngine {
@@ -39,6 +41,7 @@ pub trait JsEngine {
     fn module(&mut self, url: &str, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String>;
     fn bind_selector(&mut self, select: SelectNodes) -> Result<(), String>;
     fn bind_parser(&mut self, parse: ParseHtml) -> Result<(), String>;
+    fn bind_text(&mut self, read: ReadText) -> Result<(), String>;
     fn seed_document(
         &mut self,
         url: &str,
@@ -518,6 +521,15 @@ impl JsEngine for QuickJsEngine {
         })
     }
 
+    fn bind_text(&mut self, read: ReadText) -> Result<(), String> {
+        self.ctx.with(|c| {
+            let read = rquickjs::Function::new(c.clone(), read).map_err(|e| e.to_string())?;
+            c.globals()
+                .set("__dormerText", read)
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn script(&mut self, source: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
         self.run_drain(
             &format!("globalThis.__dormerClockMs = {clock_ms};\n{source}\n;void 0"),
@@ -660,7 +672,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             out.ops[0]["value"],
-            "First<div></div><main id=\"root\">App</main>"
+            json!(["First", ["div", {}, []], ["main", {"id":"root"}, ["App"]]])
         );
     }
 
@@ -910,7 +922,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             edited.ops[0],
-            json!({"op":"set_inner_html","key":"#p","value":"Get <b id=\"count\">2</b> tickets"})
+            json!({"op":"set_children","key":"#p","value":["Get ",["b",{"id":"count"},["2"]]," tickets"]})
         );
         let changed = js
             .eval("document.getElementById('count').textContent = '4'", 0.0)
@@ -1352,13 +1364,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(out.ops.len(), 1);
-        assert_eq!(out.ops[0]["op"], "set_inner_html");
-        assert_eq!(out.ops[0]["key"], "#root");
-        assert!(out.ops[0]["value"].as_str().unwrap().contains("0 &lt; 1"));
-        assert!(out.ops[0]["value"]
-            .as_str()
-            .unwrap()
-            .contains("&quot;hi&quot;"));
+        assert_eq!(
+            out.ops[0],
+            json!({"op":"set_children","key":"#root","value":[["button",{"id":"inc","title":"\"hi\""},["0 < 1"]]]})
+        );
         js.seed_document("kit://app/", "", &json!([root,{"key":"#inc","tag":"button","id":"inc","domId":2,"parentId":1,"attrs":{"id":"inc"},"text":"0 < 1"}]), 0.0).unwrap();
         let clicked = js
             .dispatch_event("#inc", "click", &json!({"isTrusted":false}), 1.0)

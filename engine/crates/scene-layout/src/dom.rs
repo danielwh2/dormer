@@ -235,6 +235,16 @@ impl DomArena {
         let tag = self.tag_name(parent).ok_or("Invalid fragment parent")?;
         let frag = Self::parse_fragment_html(html, tag)?;
         let root = frag.find_first_tag("html").ok_or("Invalid HTML fragment")?;
+        self.replace_children(parent, &frag, root)
+    }
+
+    /// Replace a node's children with copies of those under `root` in another arena.
+    pub fn replace_children(
+        &mut self,
+        parent: NodeId,
+        frag: &Self,
+        root: NodeId,
+    ) -> Result<(), &'static str> {
         let mut depth = 0;
         let mut ancestor = parent;
         while let Some(p) = self.nodes[ancestor].parent {
@@ -248,7 +258,7 @@ impl DomArena {
         }
         self.clear_children(parent);
         for &child in &frag.nodes[root].children {
-            self.import_subtree(&frag, child, parent);
+            self.import_subtree(frag, child, parent);
         }
         Ok(())
     }
@@ -263,7 +273,7 @@ impl DomArena {
         dom
     }
 
-    fn import_subtree(&mut self, src: &DomArena, src_id: NodeId, dst_parent: NodeId) {
+    pub fn import_subtree(&mut self, src: &DomArena, src_id: NodeId, dst_parent: NodeId) {
         let n = &src.nodes[src_id];
         let new_id = match &n.kind {
             NodeKind::Element { tag, attrs, .. } => self.create_element(tag, attrs.clone()),
