@@ -16,7 +16,9 @@ priv fn content(response: str) -> str {
     if (parsed.get_field("screenshot") ?? .None) is .Some(img) {
         let text = parsed.str_or("text", "PNG capture") ?? "PNG capture"
         let data = raw(img.field("data") ?? img)
-        return "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}},{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":$data}],\"structuredContent\":$response}"
+        // The image block already carries the PNG. Clients show structuredContent as text, where base64 is only noise.
+        let fields = response.replace(data, "null")
+        return "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}},{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":$data}],\"structuredContent\":$fields}"
     }
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(response)}}],\"structuredContent\":$response}"
 }
