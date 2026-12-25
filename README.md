@@ -134,7 +134,9 @@ The [Phase 1 run](BENCHMARKS.md) measured a 5.20 MB CLI and a 10.00 MB SDK ZIP. 
 
 Scene loads trusted local HTML. WebKit, Chromium and Electron load the same bytes over loopback. Repeat requests can reuse Scene’s last PNG. Fresh Scene rendering took 4.65 ms median through the in-process C ABI. See [raw samples](bench/receipts.json) for the fixture, driver and pixel checks.
 
-On short 720p files, FFmpeg is faster at extracting one frame (46 ms against 87 ms) and a 12-frame contact sheet (114 ms against 168 ms). H.264 and HEVC transcodes tie. These times include process launch.
+Chromium's row uses its default settings. Faster ones cut its repeat capture to about 23 ms.
+
+A 12-tile sheet from a 5 minute 4K video takes 353 ms including launch, against 1288 ms for FFmpeg's fastest exact command. FFmpeg is faster for one 720p frame (49 ms against 72 ms). HTML to HEVC video beats six parallel Chromium pages plus FFmpeg by 1.2 to 2.9 times. At H.264 above 1080p, Dormer is slower than that setup. File transcodes tie with FFmpeg. [All results and rival settings](BENCHMARKS.md#video-speed).
 
 ## Build from source
 

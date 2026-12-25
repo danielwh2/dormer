@@ -25,6 +25,8 @@ The seeded audit requires the specific nodes for an overlapping pair, clipped te
 
 Four trials rotate launch order. Each uses a fresh process and the same 60-card HTML at 800×450 CSS px. Scene reads a pinned local file via `kit://app/`. The others use loopback HTTP. Timings include driver communication, JSON decoding and a 1600×900 PNG. System caches stay warm. Prepared runs capture a blank page first and time navigation through receipt of the next PNG. Each driver checks the decoded pixel hash against its own initial capture. Pixels differ across engines.
 
+**Chromium can run faster than this table shows.** These rows use its default settings. With `optimizeForSpeed` PNGs and `--disable-gpu-vsync --disable-frame-rate-limit`, the same page took 156 ms to launch, 27 ms to navigate and 23 ms per repeat capture. The full table has not been repeated with those settings.
+
 Repeat times pool eight additional captures per trial. Scene may reuse the last encoded PNG for the same frame and marks. A [separate C ABI test](bench/scene-receipts.json) forces eight new frame IDs by stepping manual time on the static dashboard. Median fresh raster and PNG delivery took 4.65 ms, excluding the tick. The first render after a query took 6.16 ms in that already loaded process. Fork, CSS edit, query and diff took 4.37 ms median over eight trials. The source stayed unchanged.
 
 ### Process launch and memory
@@ -46,6 +48,8 @@ The [Scene check](bench/scene.py) changes the dashboard on every tick and hands 
 
 The file workflow uses a separate 12-second, 1280×720 H.264 fixture with a keyframe every two seconds. Nine trials per tool alternate order. Timing includes process launch and file output, and ends when stdout closes. The [receipts](bench/receipts.json) hold every sample and the FFmpeg commands. This section was measured again on the same binary after the run above.
 
+The first two rows predate the faster decoder. See [Video speed](#video-speed) for current results.
+
 | File operation | Dormer, ms | FFmpeg, ms | Faster |
 | --- | ---: | ---: | --- |
 | One frame | 87.35 | 45.99 | FFmpeg, 1.9× |
@@ -65,6 +69,92 @@ FFmpeg now runs the fastest exact settings found:
 Those exploratory figures are medians of 5 to 7 trials. The benchmark checks that every sheet tile and single frame matches the requested source frame better than either neighbour.
 
 The frame seek is at 6.5 s. Dormer labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Transcodes target 6 Mb/s and must produce 360 frames at 30 fps. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
+
+## Video speed
+
+These results come from a later build than the tables above, with their own [receipts](bench/video-receipts.json). "Before" is commit 8deee3d in the same harness. The last column divides the best rival's time by Dormer's. **Bold** means Dormer is slower or level.
+
+### HTML to video
+
+[The benchmark](bench/video.py) renders 360 frames at 60 fps from two pages. `dashboard` changes three cards per frame and `motion` moves every card. Times are milliseconds per frame, medians of three clips, starting from an open page. Both engines draw the same HTML at the same size, codec and 24 Mb/s target. SSIM compares eight frames with the same engine's own PNGs and is listed as Dormer / rival.
+
+| Codec | Output | Page | Before | Dormer | Chromium + FFmpeg | Rival / Dormer | SSIM |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| H.264 | 1280×720 | dashboard | 2.78 | 2.24 | 4.42 | 1.97× | 0.9962 / 0.9956 |
+| H.264 | 1280×720 | motion | 2.65 | 2.21 | 3.33 | 1.51× | 0.9970 / 0.9965 |
+| H.264 | 1920×1080 | dashboard | 4.37 | 4.38 | 5.58 | 1.27× | 0.9952 / 0.9954 |
+| H.264 | 1920×1080 | motion | 4.34 | 4.34 | 5.15 | 1.19× | 0.9955 / 0.9957 |
+| H.264 | 2560×1440 | dashboard | 7.48 | 7.51 | 6.60 | **0.88×** | 0.9960 / 0.9964 |
+| H.264 | 2560×1440 | motion | 7.50 | 7.51 | 5.84 | **0.78×** | 0.9962 / 0.9960 |
+| H.264 | 3840×2160 | dashboard | 16.17 | 16.17 | 9.55 | **0.59×** | 0.9974 / 0.9976 |
+| H.264 | 3840×2160 | motion | 16.14 | 16.16 | 8.58 | **0.53×** | 0.9980 / 0.9977 |
+| HEVC | 1280×720 | dashboard | 2.57 | 1.58 | 4.42 | 2.80× | 0.9960 / 0.9957 |
+| HEVC | 1280×720 | motion | 2.50 | 1.56 | 4.49 | 2.89× | 0.9967 / 0.9966 |
+| HEVC | 1920×1080 | dashboard | 3.62 | 2.84 | 5.10 | 1.80× | 0.9955 / 0.9956 |
+| HEVC | 1920×1080 | motion | 3.16 | 2.85 | 5.26 | 1.84× | 0.9956 / 0.9961 |
+| HEVC | 2560×1440 | dashboard | 4.63 | 4.63 | 6.62 | 1.43× | 0.9963 / 0.9965 |
+| HEVC | 2560×1440 | motion | 4.63 | 4.65 | 6.72 | 1.45× | 0.9963 / 0.9967 |
+| HEVC | 3840×2160 | dashboard | 9.93 | 9.95 | 12.05 | 1.21× | 0.9976 / 0.9978 |
+| HEVC | 3840×2160 | motion | 9.96 | 9.94 | 12.40 | 1.25× | 0.9981 / 0.9983 |
+
+**Dormer loses at H.264 above 1080p.** It uses only the hardware encoder, which needs about 7.4 ms per 1440p H.264 frame with nothing to render. Its profile, entropy, speed and reordering settings made no difference, and neither did up to four sessions. The rival uses `libx264 ultrafast` on the CPU and has no such limit. HEVC takes the same encoder about 4.4 ms.
+
+The rival settings were chosen by trying the alternatives at 2560×1440:
+
+- One headless Chromium and one FFmpeg per slice of the clip, all at once, joined with `-c copy`. Six and eight slices are both measured and the faster one counts. Ten and twelve were no faster.
+- `--use-angle=metal --ignore-gpu-blocklist --disable-gpu-vsync --disable-frame-rate-limit`. One capture dropped from 83 to 49 ms as fast PNG and to 17 ms as JPEG at quality 95.
+- H.264 uses `libx264 -preset ultrafast`. It beat `superfast`, `veryfast` and VideoToolbox. HEVC uses `hevc_videotoolbox -prio_speed 1`.
+- Each capture and pipe runs in its own process, so Python is not the limit.
+
+The page's elements use one font weight because Scene drew bold Helvetica at regular weight in the first version of this test. Scene's JavaScript also has no locale data, so `toLocaleString` adds no thousands separators there.
+
+### Frames and sheets from video files
+
+[The benchmark](bench/frames.py) uses H.264 test cards with light noise at 30 fps and keyframes at most two seconds apart. The 5 minute clip repeats the 12 second one. Times are milliseconds, medians of five runs. Every engine's first, middle and last picture must match its source frame better than either neighbour.
+
+Cold, one process per job:
+
+| Job | Clip | Before | Dormer | FFmpeg | FFmpeg / Dormer |
+| --- | --- | ---: | ---: | ---: | ---: |
+| One frame | 720p, 12 s | 80 | 72 | 49 (seek) | **0.68×** |
+| One frame | 720p, 5 min | 81 | 72 | 50 (seek) | **0.69×** |
+| One frame | 1080p, 12 s | 111 | 85 | 82 (seek) | **0.97×** |
+| One frame | 1080p, 5 min | 111 | 86 | 83 (seek) | **0.96×** |
+| One frame | 4K, 12 s | 220 | 129 | 218 (seek) | 1.69× |
+| One frame | 4K, 5 min | 224 | 131 | 218 (seek) | 1.67× |
+| 12-tile sheet | 720p, 12 s | 166 | 109 | 121 (one pass) | 1.12× |
+| 12-tile sheet | 720p, 5 min | 197 | 129 | 244 (12 seeks) | 1.89× |
+| 12-tile sheet | 1080p, 12 s | 228 | 129 | 190 (one pass) | 1.48× |
+| 12-tile sheet | 1080p, 5 min | 261 | 157 | 403 (12 seeks) | 2.57× |
+| 12-tile sheet | 4K, 12 s | 576 | 304 | 574 (one pass) | 1.89× |
+| 12-tile sheet | 4K, 5 min | 668 | 353 | 1288 (12 seeks) | 3.65× |
+
+FFmpeg runs its fastest exact command per case: a CPU seek with PNG level 1 and the Up filter, one pass with `select`, or twelve `-ss` inputs. VideoToolbox decoding took about three times as long or worse in separate trials.
+
+Already running. FFmpeg's command line has no such mode, so the rival is [a resident process](bench/libav.py) on its libraries through PyAV 15.1:
+
+| Job | Clip | Before | Dormer | libav | libav / Dormer |
+| --- | --- | ---: | ---: | ---: | ---: |
+| One frame | 720p, 12 s | 20 | 10 | 22 | 2.07× |
+| One frame | 720p, 5 min | 20 | 11 | 22 | 2.04× |
+| One frame | 1080p, 12 s | 49 | 22 | 53 | 2.44× |
+| One frame | 1080p, 5 min | 50 | 23 | 53 | 2.37× |
+| One frame | 4K, 12 s | 162 | 64 | 163 | 2.57× |
+| One frame | 4K, 5 min | 160 | 64 | 165 | 2.58× |
+| 12-tile sheet | 720p, 12 s | 92 | 44 | 76 | 1.75× |
+| 12-tile sheet | 720p, 5 min | 117 | 57 | 77 | 1.35× |
+| 12-tile sheet | 1080p, 12 s | 150 | 72 | 126 | 1.76× |
+| 12-tile sheet | 1080p, 5 min | 184 | 90 | 125 | 1.38× |
+| 12-tile sheet | 4K, 12 s | 494 | 238 | 414 | 1.74× |
+| 12-tile sheet | 4K, 5 min | 599 | 292 | 412 | 1.41× |
+
+It decodes with 12 threads for one frame. For a sheet it uses one decoder per tile, all at once, and skips pictures nothing refers to, as Dormer does. Hardware decoding was slower.
+
+**Dormer loses on one cold frame at 720p** and is level at 1080p. Launch takes 4 ms. Opening the first VideoToolbox decoder in a process takes about 45 ms because macOS starts a separate decoder service. FFmpeg decodes inside its own process.
+
+Output pixels match the earlier build exactly. The check covered single frames and sheets from 13 clips, including HEVC, HDR, rotated, variable rate and 300-frame keyframe gaps, and 480 decoded frames of HTML video.
+
+To repeat: `python3 -B bench/video.py`, and `PYAV=<folder with PyAV> python3 -B bench/frames.py`.
 
 ## Metal build
 
