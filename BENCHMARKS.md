@@ -44,18 +44,27 @@ The [Scene check](bench/scene.py) changes the dashboard on every tick and hands 
 | h264 | 0.992505 | 0.989872 |
 | hevc | 0.990609 | 0.988488 |
 
-The file workflow uses a separate 12-second, 1280×720 H.264 fixture. Three trials alternate order. Timing includes process launch and file output. The primary timer waits for stdout EOF. The JSON retains separate polling samples for historical comparisons.
+The file workflow uses a separate 12-second, 1280×720 H.264 fixture with a keyframe every two seconds. Nine trials per tool alternate order. Timing includes process launch and file output, and ends when stdout closes. The [receipts](bench/receipts.json) hold every sample and the FFmpeg commands. This section was measured again on the same binary after the run above.
 
-| File operation | Dormer, ms | FFmpeg, ms |
-| --- | ---: | ---: |
-| One frame | 79.72 | 55.23 |
-| 12-frame sheet | 154.19 | 759.52 |
-| H.264 | 893.76 | 936.57 |
-| HEVC | 647.44 | 672.42 |
+| File operation | Dormer, ms | FFmpeg, ms | Faster |
+| --- | ---: | ---: | --- |
+| One frame | 87.35 | 45.99 | FFmpeg, 1.9× |
+| 12-frame sheet | 167.91 | 113.98 | FFmpeg, 1.5× |
+| H.264 | 907.24 | 897.23 | Tie, within 1.1% |
+| HEVC | 646.29 | 649.30 | Tie, within 0.5% |
 
-FFmpeg’s sheet median was 548.21 ms in the previous run. This run’s three samples ranged from 636 to 762 ms, so treat that gap as noisy.
+**Correction.** Earlier versions of this page showed Dormer more than three times faster than FFmpeg on contact sheets. That comparison was unfair. It ran FFmpeg with `-hwaccel videotoolbox`, which copied all 360 decoded frames back to the CPU. Plain CPU decoding is about five times faster on this clip. The old single frame test also left FFmpeg on its slower default PNG compression.
 
-The frame seek is at 6.5 s. Dormer labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Hardware transcodes target 6 Mb/s and must produce 360 frames at 30 fps. Both encoders prioritize speed over quality: Dormer by default, FFmpeg through `-prio_speed 1`. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
+FFmpeg now runs the fastest exact settings found:
+
+- Contact sheet: CPU decode with `select`, 112 ms. Twelve `-ss` inputs took 199 ms at best, VideoToolbox decode with copy back 607 ms, and `scale_vt` 661 ms.
+- One frame: `-ss` before the input with CPU decode, 46 ms. VideoToolbox decode took 154 ms.
+- PNG: `-compression_level 1`. Dormer also compresses for speed.
+- Transcodes: CPU decode to NV12, then the VideoToolbox encoder with `-prio_speed 1`. This beat VideoToolbox decode, with or without copy back, by 5 to 11%.
+
+Those exploratory figures are medians of 5 to 7 trials. The benchmark checks that every sheet tile and single frame matches the requested source frame better than either neighbour.
+
+The frame seek is at 6.5 s. Dormer labels sheet tiles with timestamps. FFmpeg leaves the strip blank. Transcodes target 6 Mb/s and must produce 360 frames at 30 fps. The raw measurements include SSIM with matching BT.709 matrices and as tagged, plus host memory sampled separately during encoding.
 
 ## Metal build
 

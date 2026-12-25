@@ -134,6 +134,8 @@ The [Phase 1 run](BENCHMARKS.md) measured a 5.20 MB CLI and a 10.00 MB SDK ZIP. 
 
 Scene loads trusted local HTML. WebKit, Chromium and Electron load the same bytes over loopback. Repeat requests can reuse Scene’s last PNG. Fresh Scene rendering took 4.65 ms median through the in-process C ABI. See [raw samples](bench/receipts.json) for the fixture, driver and pixel checks.
 
+On short 720p files, FFmpeg is faster at extracting one frame (46 ms against 87 ms) and a 12-frame contact sheet (114 ms against 168 ms). H.264 and HEVC transcodes tie. These times include process launch.
+
 ## Build from source
 
 Consumers using `dist/Dormer` need no Blood install. To build and verify from source on Apple Silicon (macOS 14+, Command Line Tools, [Blood](https://github.com/anomalyco/blood) 0.0.19, Swift 5.9+, Rust and Cargo (tested with 1.97.1), Python 3.9+, Node 24, FFmpeg):

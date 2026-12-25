@@ -8,10 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import statistics
 import struct
 import subprocess as sp
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +33,7 @@ WORK.mkdir(exist_ok=True)
 CHROME = Path(os.getenv('CHROME') or sorted(CACHE.glob('ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell'))[-1])
 ELECTRON = Path(os.getenv('ELECTRON') or WORK/'Electron.app/Contents/MacOS/Electron')
 TRIALS = 3
+MEDIA_TRIALS = 9
 CAPTURES = 8
 
 
@@ -446,31 +449,53 @@ def video_ssim(dest, video, *, match_matrix):
     return float(re.search(r'SSIM .* All:([0-9.]+)',result.stderr).group(1))
 
 
+def exact_frames(image, video, sheet):
+    # testsrc2 moves on every frame, so a neighbour scores clearly lower than the frame asked for.
+    # Absolute scores differ by engine because the untagged fixture leaves the colour matrix open.
+    for i,n in enumerate(range(15,360,30) if sheet else [195]):
+        crop = f',crop=320:180:{i%4*320}:{i//4*202}' if sheet else ''
+        size = '320:180' if sheet else '1280:720'
+        scores = []
+        for k in (n-1,n,n+1):
+            graph = (f'[0:v]format=gray{crop}[a];[1:v]select=eq(n\\,{k}),scale={size},format=gray[b];[a][b]ssim')
+            log = sp.run([FF,'-hide_banner','-nostats','-i',image,'-i',video,'-lavfi',graph,'-frames:v','1','-f','null','-'],
+                         check=True,stderr=sp.PIPE,text=True,timeout=60).stderr
+            scores.append(float(re.search(r'SSIM .*All:([0-9.]+)',log).group(1)))
+        assert scores[1]>max(scores[0],scores[2])+.01 and scores[1]>.9, (image,n,scores)
+
+
+def media_command(engine, job, video, dest):
+    transcode = job in ('h264','hevc')
+    if engine == 'Native':
+        args = dict(path=str(video),output=str(dest))
+        args.update(dict(codec=job,bitrate=6000000) if transcode else
+                    dict(seconds=[6.5]) if job=='frame' else dict(count=12,maxSize=320,columns=4))
+        return [KIT,'media_transcode' if transcode else 'film_frames',json.dumps(args)]
+    # The fastest exact settings found on this fixture. CPU decode beats -hwaccel here:
+    # a VideoToolbox session costs more to start than these short decodes take. PNG level 1
+    # matches the kit's own compression level. BENCHMARKS.md lists the variants tried.
+    ff = [FF,'-hide_banner','-v','error','-nostdin']
+    if transcode:
+        return ff+['-i',video,'-an','-pix_fmt','nv12','-c:v',job+'_videotoolbox',
+                   '-prio_speed','1','-allow_sw','0','-b:v','6000000',dest]
+    if job == 'frame':
+        return ff+['-ss','6.5','-i',video,'-frames:v','1','-compression_level','1',dest]
+    return ff+['-i',video,'-vf',r'select=eq(mod(n\,30)\,15),scale=320:180,pad=320:202:0:0,tile=4x3',
+               '-frames:v','1','-compression_level','1',dest]
+
+
 def media_runs(work):
     video = work/'source.mp4'
-    ff = [FF,'-hide_banner','-v','error','-nostdin']
-    sp.run(ff+['-y','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=12','-c:v','libx264','-threads','4',
-               '-preset','fast','-g','60','-pix_fmt','yuv420p',video],check=True)
+    sp.run([FF,'-hide_banner','-v','error','-nostdin','-y','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=12',
+            '-c:v','libx264','-threads','4','-preset','fast','-g','60','-pix_fmt','yuv420p',video],check=True)
     records = []
     for job in ('frame','sheet','h264','hevc'):
         transcode = job in ('h264','hevc')
-        for trial in range(TRIALS):
+        for trial in range(MEDIA_TRIALS):
             for engine in (['Native','FFmpeg'] if trial%2==0 else ['FFmpeg','Native']):
                 dest = work/('output.mp4' if transcode else 'output.png')
                 dest.unlink(missing_ok=True)
-                args = dict(path=str(video),output=str(dest))
-                if transcode:
-                    args.update(codec=job,bitrate=6000000)
-                    baseline = ['-hwaccel','videotoolbox','-i',video,'-an','-c:v',job+'_videotoolbox',
-                                '-prio_speed','1','-allow_sw','0','-b:v','6000000',dest]
-                elif job == 'frame':
-                    args.update(seconds=[6.5])
-                    baseline = ['-ss','6.5','-i',video,'-frames:v','1',dest]
-                else:
-                    args.update(count=12,maxSize=320,columns=4)
-                    baseline = ['-hwaccel','videotoolbox','-i',video,'-vf',
-                                r'select=eq(mod(n\,30)\,15),scale=320:180,pad=320:202:0:0,tile=4x3','-frames:v','1',dest]
-                cmd = [KIT,'media_transcode' if transcode else 'film_frames',json.dumps(args)] if engine=='Native' else ff+baseline
+                cmd = media_command(engine,job,video,dest)
                 start = time.perf_counter_ns()
                 # Waiting on a pipe wakes on EOF. A timed wait with DEVNULL alone
                 # polls process exit in Python and can add up to 50 ms per job.
@@ -494,17 +519,16 @@ def media_runs(work):
                         assert proc.wait(timeout=120)==0
                 else:
                     quality = dict(rgba_sha256=rgba_digest(dest.read_bytes()))
-                # Retain a second sample using the original timer for comparisons
-                # with earlier receipts. Never mix these into the primary medians.
-                dest.unlink()
-                start = time.perf_counter_ns()
-                sp.run(cmd,check=True,stdout=sp.DEVNULL,timeout=120)
-                polling_ms = elapsed(start)
-                records.append(dict(job=job,engine=engine,ms=ms,polling_ms=polling_ms,output_bytes=output_bytes,
-                                    memory=memory,**quality,
+                    same = [r['rgba_sha256'] for r in records if (r['job'],r['engine'])==(job,engine)]
+                    if not same:
+                        exact_frames(dest,video,job=='sheet')
+                    assert set(same) <= {quality['rgba_sha256']}, (job,engine,'Pixels changed between trials')
+                records.append(dict(job=job,engine=engine,ms=ms,output_bytes=output_bytes,memory=memory,**quality,
                                     units_per_second=round((360 if transcode else 12 if job=='sheet' else 1)*1000/ms,3)))
                 print(job,engine,ms,flush=True)
-    return dict(sha256=digest(video),bytes=video.stat().st_size),records
+    commands = {job:shlex.join(['ffmpeg']+[str(a) for a in media_command('FFmpeg',job,Path('source.mp4'),Path('output'))[1:]])
+                for job in ('frame','sheet','h264','hevc')}
+    return dict(sha256=digest(video),bytes=video.stat().st_size,ffmpeg_commands=commands),records
 
 
 def file_info(binary, bundle=None):
@@ -528,17 +552,36 @@ def summary(web,media,agents):
         rows = [r for r in agents if r['engine']==engine]
         result[engine]['workflow_ms'] = med(r['workflow']['ms'] for r in rows)
         result[engine]['five_tab_bytes'] = med(r['five_tabs']['bytes'] for r in rows)
+    result.update(media_summary(media))
+    return result
+
+
+def media_summary(media):
+    med = statistics.median
+    result = {}
     for job in ('frame','sheet','h264','hevc'):
         result[job] = {}
         for engine in ('Native','FFmpeg'):
             rows = [r for r in media if r['job']==job and r['engine']==engine]
             result[job][engine] = dict(ms=med(r['ms'] for r in rows),throughput=med(r['units_per_second'] for r in rows))
-            result[job][engine]['polling_ms'] = med(r['polling_ms'] for r in rows)
             if rows[0]['memory']:
                 for field in ('ssim','ssim_as_tagged'):
                     result[job][engine][field] = med(r[field] for r in rows)
                 result[job][engine]['footprint_bytes'] = med(r['memory']['phys_footprint'] for r in rows)
     return result
+
+
+def media_only():
+    """Replace just the media section, on the exact build the other receipts used."""
+    path = Path('bench/receipts.json')
+    result = json.loads(path.read_text())
+    assert result['files']['dormer']['sha256'] == digest(KIT), 'Rebuild or run the whole suite'
+    with tempfile.TemporaryDirectory() as scratch:
+        result['video'],result['media'] = media_runs(Path(scratch).resolve())
+    result['summary'].update(media_summary(result['media']))
+    result['media_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
+    path.write_text(json.dumps(result,indent=2,sort_keys=True)+'\n')
+    print(json.dumps(media_summary(result['media']),indent=2))
 
 
 def main():
@@ -590,4 +633,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    media_only() if sys.argv[1:] == ['media'] else main()

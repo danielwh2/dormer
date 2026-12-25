@@ -435,303 +435,832 @@
       "engine": "Native",
       "job": "frame",
       "memory": null,
-      "ms": 78.503,
+      "ms": 92.662,
       "output_bytes": 226274,
-      "polling_ms": 79.276,
       "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
-      "units_per_second": 12.738
+      "units_per_second": 10.792
     },
     {
       "engine": "FFmpeg",
       "job": "frame",
       "memory": null,
-      "ms": 55.234,
-      "output_bytes": 160783,
-      "polling_ms": 77.894,
+      "ms": 45.992,
+      "output_bytes": 184146,
       "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
-      "units_per_second": 18.105
+      "units_per_second": 21.743
     },
     {
       "engine": "FFmpeg",
       "job": "frame",
       "memory": null,
-      "ms": 55.861,
-      "output_bytes": 160783,
-      "polling_ms": 78.954,
+      "ms": 46.006,
+      "output_bytes": 184146,
       "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
-      "units_per_second": 17.902
+      "units_per_second": 21.736
     },
     {
       "engine": "Native",
       "job": "frame",
       "memory": null,
-      "ms": 80.038,
+      "ms": 87.721,
       "output_bytes": 226274,
-      "polling_ms": 131.5,
       "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
-      "units_per_second": 12.494
+      "units_per_second": 11.4
     },
     {
       "engine": "Native",
       "job": "frame",
       "memory": null,
-      "ms": 79.721,
+      "ms": 83.882,
       "output_bytes": 226274,
-      "polling_ms": 75.923,
       "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
-      "units_per_second": 12.544
+      "units_per_second": 11.922
     },
     {
       "engine": "FFmpeg",
       "job": "frame",
       "memory": null,
-      "ms": 53.804,
-      "output_bytes": 160783,
-      "polling_ms": 79.359,
+      "ms": 45.425,
+      "output_bytes": 184146,
       "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
-      "units_per_second": 18.586
+      "units_per_second": 22.014
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 47.345,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 21.122
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 90.063,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 11.103
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 80.436,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 12.432
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 45.602,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 21.929
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 46.003,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 21.738
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 95.348,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 10.488
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 82.045,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 12.188
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 44.741,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 22.351
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 45.692,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 21.886
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 87.346,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 11.449
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 86.879,
+      "output_bytes": 226274,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 11.51
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 46.151,
+      "output_bytes": 184146,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 21.668
     },
     {
       "engine": "Native",
       "job": "sheet",
       "memory": null,
-      "ms": 152.558,
+      "ms": 158.936,
       "output_bytes": 243102,
-      "polling_ms": 188.652,
       "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
-      "units_per_second": 78.659
+      "units_per_second": 75.502
     },
     {
       "engine": "FFmpeg",
       "job": "sheet",
       "memory": null,
-      "ms": 636.077,
-      "output_bytes": 214857,
-      "polling_ms": 731.729,
+      "ms": 109.529,
+      "output_bytes": 240527,
       "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
-      "units_per_second": 18.866
+      "units_per_second": 109.56
     },
     {
       "engine": "FFmpeg",
       "job": "sheet",
       "memory": null,
-      "ms": 761.523,
-      "output_bytes": 214857,
-      "polling_ms": 780.749,
+      "ms": 113.98,
+      "output_bytes": 240527,
       "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
-      "units_per_second": 15.758
+      "units_per_second": 105.282
     },
     {
       "engine": "Native",
       "job": "sheet",
       "memory": null,
-      "ms": 163.857,
+      "ms": 151.924,
       "output_bytes": 243102,
-      "polling_ms": 189.266,
       "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
-      "units_per_second": 73.235
+      "units_per_second": 78.987
     },
     {
       "engine": "Native",
       "job": "sheet",
       "memory": null,
-      "ms": 154.193,
+      "ms": 169.57,
       "output_bytes": 243102,
-      "polling_ms": 189.089,
       "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
-      "units_per_second": 77.825
+      "units_per_second": 70.767
     },
     {
       "engine": "FFmpeg",
       "job": "sheet",
       "memory": null,
-      "ms": 759.518,
-      "output_bytes": 214857,
-      "polling_ms": 790.415,
+      "ms": 114.162,
+      "output_bytes": 240527,
       "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
-      "units_per_second": 15.799
+      "units_per_second": 105.114
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 110.081,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 109.011
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 153.749,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 78.049
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 171.985,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 69.774
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 110.739,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 108.363
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 111.209,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 107.905
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 167.905,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 71.469
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 164.334,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 73.022
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 123.436,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 97.216
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 115.531,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 103.868
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 186.454,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 64.359
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 190.312,
+      "output_bytes": 243102,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 63.054
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 119.888,
+      "output_bytes": 240527,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 100.093
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "h264",
       "memory": {
-        "phys_footprint": 10634032,
-        "phys_footprint_peak": 10634032
+        "phys_footprint": 10289968,
+        "phys_footprint_peak": 10289968
       },
-      "ms": 893.764,
+      "ms": 919.745,
       "output_bytes": 8251889,
-      "polling_ms": 921.534,
       "ssim": 0.998518,
       "ssim_as_tagged": 0.974448,
-      "units_per_second": 402.791
+      "units_per_second": 391.413
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "h264",
       "memory": {
-        "phys_footprint": 59589496,
-        "phys_footprint_peak": 59589496
+        "phys_footprint": 83510136,
+        "phys_footprint_peak": 83510136
       },
-      "ms": 934.766,
+      "ms": 897.229,
       "output_bytes": 9003665,
-      "polling_ms": 993.134,
       "ssim": 0.998706,
       "ssim_as_tagged": 0.998706,
-      "units_per_second": 385.123
+      "units_per_second": 401.235
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "h264",
       "memory": {
-        "phys_footprint": 58114936,
-        "phys_footprint_peak": 58114936
+        "phys_footprint": 83706744,
+        "phys_footprint_peak": 83706744
       },
-      "ms": 957.366,
+      "ms": 909.8,
       "output_bytes": 9003665,
-      "polling_ms": 996.037,
       "ssim": 0.998706,
       "ssim_as_tagged": 0.998706,
-      "units_per_second": 376.032
+      "units_per_second": 395.691
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "h264",
       "memory": {
-        "phys_footprint": 10601264,
-        "phys_footprint_peak": 10634032
+        "phys_footprint": 10191640,
+        "phys_footprint_peak": 10191640
       },
-      "ms": 909.977,
+      "ms": 915.538,
       "output_bytes": 8251889,
-      "polling_ms": 929.739,
       "ssim": 0.998518,
       "ssim_as_tagged": 0.974448,
-      "units_per_second": 395.614
+      "units_per_second": 393.211
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "h264",
       "memory": {
-        "phys_footprint": 10601264,
-        "phys_footprint_peak": 10601264
+        "phys_footprint": 10568472,
+        "phys_footprint_peak": 10568472
       },
-      "ms": 885.746,
+      "ms": 889.149,
       "output_bytes": 8251889,
-      "polling_ms": 932.792,
       "ssim": 0.998518,
       "ssim_as_tagged": 0.974448,
-      "units_per_second": 406.437
+      "units_per_second": 404.882
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "h264",
       "memory": {
-        "phys_footprint": 58098528,
-        "phys_footprint_peak": 58098528
+        "phys_footprint": 83706744,
+        "phys_footprint_peak": 83706744
       },
-      "ms": 936.574,
+      "ms": 877.87,
       "output_bytes": 9003665,
-      "polling_ms": 981.245,
       "ssim": 0.998706,
       "ssim_as_tagged": 0.998706,
-      "units_per_second": 384.38
+      "units_per_second": 410.083
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83837816,
+        "phys_footprint_peak": 83837816
+      },
+      "ms": 908.344,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 396.326
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10306352,
+        "phys_footprint_peak": 10306352
+      },
+      "ms": 936.501,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 384.41
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10273584,
+        "phys_footprint_peak": 10273584
+      },
+      "ms": 903.535,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 398.435
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83575672,
+        "phys_footprint_peak": 83575672
+      },
+      "ms": 895.092,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 402.193
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83624824,
+        "phys_footprint_peak": 83624824
+      },
+      "ms": 901.643,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 399.271
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10175256,
+        "phys_footprint_peak": 10175256
+      },
+      "ms": 910.419,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 395.422
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10339120,
+        "phys_footprint_peak": 10339120
+      },
+      "ms": 884.172,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 407.161
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83723128,
+        "phys_footprint_peak": 83723128
+      },
+      "ms": 895.247,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 402.124
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83821432,
+        "phys_footprint_peak": 83821432
+      },
+      "ms": 885.261,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 406.66
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10502936,
+        "phys_footprint_peak": 10502936
+      },
+      "ms": 907.239,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 396.808
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10273584,
+        "phys_footprint_peak": 10273584
+      },
+      "ms": 901.386,
+      "output_bytes": 8251889,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 399.385
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 83641208,
+        "phys_footprint_peak": 83641208
+      },
+      "ms": 900.373,
+      "output_bytes": 9003665,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 399.834
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 12010264,
-        "phys_footprint_peak": 12010264
+        "phys_footprint": 11682608,
+        "phys_footprint_peak": 11682608
       },
-      "ms": 647.439,
+      "ms": 686.745,
       "output_bytes": 8845673,
-      "polling_ms": 636.49,
       "ssim": 0.998038,
       "ssim_as_tagged": 0.974185,
-      "units_per_second": 556.037
+      "units_per_second": 524.212
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 54887288,
-        "phys_footprint_peak": 54887288
+        "phys_footprint": 84296568,
+        "phys_footprint_peak": 84296568
       },
-      "ms": 672.418,
+      "ms": 655.9,
       "output_bytes": 9067792,
-      "polling_ms": 713.545,
       "ssim": 0.997953,
       "ssim_as_tagged": 0.997953,
-      "units_per_second": 535.381
+      "units_per_second": 548.864
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 53216120,
-        "phys_footprint_peak": 53216120
+        "phys_footprint": 84624248,
+        "phys_footprint_peak": 84624248
       },
-      "ms": 699.167,
+      "ms": 642.78,
       "output_bytes": 9067792,
-      "polling_ms": 716.713,
       "ssim": 0.997953,
       "ssim_as_tagged": 0.997953,
-      "units_per_second": 514.898
+      "units_per_second": 560.067
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 11879216,
-        "phys_footprint_peak": 11879216
+        "phys_footprint": 11502384,
+        "phys_footprint_peak": 11502384
       },
-      "ms": 662.698,
+      "ms": 640.827,
       "output_bytes": 8845673,
-      "polling_ms": 659.907,
       "ssim": 0.998038,
       "ssim_as_tagged": 0.974185,
-      "units_per_second": 543.234
+      "units_per_second": 561.774
     },
     {
       "color_space": "bt709",
       "engine": "Native",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 11731736,
-        "phys_footprint_peak": 11731736
+        "phys_footprint": 10896152,
+        "phys_footprint_peak": 10896152
       },
-      "ms": 633.406,
+      "ms": 635.855,
       "output_bytes": 8845673,
-      "polling_ms": 640.982,
       "ssim": 0.998038,
       "ssim_as_tagged": 0.974185,
-      "units_per_second": 568.356
+      "units_per_second": 566.167
     },
     {
       "color_space": "unknown",
       "engine": "FFmpeg",
       "job": "hevc",
       "memory": {
-        "phys_footprint": 51528544,
-        "phys_footprint_peak": 51528544
+        "phys_footprint": 84591480,
+        "phys_footprint_peak": 84591480
       },
-      "ms": 670.436,
+      "ms": 650.587,
       "output_bytes": 9067792,
-      "polling_ms": 710.553,
       "ssim": 0.997953,
       "ssim_as_tagged": 0.997953,
-      "units_per_second": 536.964
+      "units_per_second": 553.346
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84312952,
+        "phys_footprint_peak": 84312952
+      },
+      "ms": 646.112,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 557.179
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11551512,
+        "phys_footprint_peak": 11551512
+      },
+      "ms": 669.045,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 538.08
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11502384,
+        "phys_footprint_peak": 11502384
+      },
+      "ms": 639.065,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 563.323
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84460408,
+        "phys_footprint_peak": 84460408
+      },
+      "ms": 641.827,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 560.899
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84509560,
+        "phys_footprint_peak": 84509560
+      },
+      "ms": 640.237,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 562.292
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11436824,
+        "phys_footprint_peak": 11436824
+      },
+      "ms": 639.642,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 562.815
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 10994456,
+        "phys_footprint_peak": 10994456
+      },
+      "ms": 662.517,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 543.382
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84231032,
+        "phys_footprint_peak": 84231032
+      },
+      "ms": 660.99,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 544.638
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84329336,
+        "phys_footprint_peak": 84329336
+      },
+      "ms": 656.373,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 548.469
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11010864,
+        "phys_footprint_peak": 11010864
+      },
+      "ms": 664.202,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 542.004
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 10830616,
+        "phys_footprint_peak": 10830616
+      },
+      "ms": 646.294,
+      "output_bytes": 8845673,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 557.022
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 84640632,
+        "phys_footprint_peak": 84640632
+      },
+      "ms": 649.299,
+      "output_bytes": 9067792,
+      "ssim": 0.997953,
+      "ssim_as_tagged": 0.997953,
+      "units_per_second": 554.444
     }
   ],
+  "media_utc": "2026-12-25T00:03:36Z",
   "page_sha256": "3694ad5b2b57b6865a4be56c636832ee512f217e267866efc773db033cd5660d",
   "python": "Python 3.9.6",
   "renderer": "default",
@@ -866,62 +1395,54 @@
     },
     "frame": {
       "FFmpeg": {
-        "ms": 55.234,
-        "polling_ms": 78.954,
-        "throughput": 18.105
+        "ms": 45.992,
+        "throughput": 21.743
       },
       "Native": {
-        "ms": 79.721,
-        "polling_ms": 79.276,
-        "throughput": 12.544
+        "ms": 87.346,
+        "throughput": 11.449
       }
     },
     "h264": {
       "FFmpeg": {
-        "footprint_bytes": 58114936,
-        "ms": 936.574,
-        "polling_ms": 993.134,
+        "footprint_bytes": 83706744,
+        "ms": 897.229,
         "ssim": 0.998706,
         "ssim_as_tagged": 0.998706,
-        "throughput": 384.38
+        "throughput": 401.235
       },
       "Native": {
-        "footprint_bytes": 10601264,
-        "ms": 893.764,
-        "polling_ms": 929.739,
+        "footprint_bytes": 10289968,
+        "ms": 907.239,
         "ssim": 0.998518,
         "ssim_as_tagged": 0.974448,
-        "throughput": 402.791
+        "throughput": 396.808
       }
     },
     "hevc": {
       "FFmpeg": {
-        "footprint_bytes": 53216120,
-        "ms": 672.418,
-        "polling_ms": 713.545,
+        "footprint_bytes": 84460408,
+        "ms": 649.299,
         "ssim": 0.997953,
         "ssim_as_tagged": 0.997953,
-        "throughput": 535.381
+        "throughput": 554.444
       },
       "Native": {
-        "footprint_bytes": 11879216,
-        "ms": 647.439,
-        "polling_ms": 640.982,
+        "footprint_bytes": 11436824,
+        "ms": 646.294,
         "ssim": 0.998038,
         "ssim_as_tagged": 0.974185,
-        "throughput": 556.037
+        "throughput": 557.022
       }
     },
     "sheet": {
       "FFmpeg": {
-        "ms": 759.518,
-        "polling_ms": 780.749,
-        "throughput": 15.799
+        "ms": 113.98,
+        "throughput": 105.282
       },
       "Native": {
-        "ms": 154.193,
-        "polling_ms": 189.089,
-        "throughput": 77.825
+        "ms": 167.905,
+        "throughput": 71.469
       }
     }
   },
@@ -930,6 +1451,12 @@
   "utc": "2026-12-24T23:49:02Z",
   "video": {
     "bytes": 4595902,
+    "ffmpeg_commands": {
+      "frame": "ffmpeg -hide_banner -v error -nostdin -ss 6.5 -i source.mp4 -frames:v 1 -compression_level 1 output",
+      "h264": "ffmpeg -hide_banner -v error -nostdin -i source.mp4 -an -pix_fmt nv12 -c:v h264_videotoolbox -prio_speed 1 -allow_sw 0 -b:v 6000000 output",
+      "hevc": "ffmpeg -hide_banner -v error -nostdin -i source.mp4 -an -pix_fmt nv12 -c:v hevc_videotoolbox -prio_speed 1 -allow_sw 0 -b:v 6000000 output",
+      "sheet": "ffmpeg -hide_banner -v error -nostdin -i source.mp4 -vf 'select=eq(mod(n\\,30)\\,15),scale=320:180,pad=320:202:0:0,tile=4x3' -frames:v 1 -compression_level 1 output"
+    },
     "sha256": "b205764869dee305bcda93b0dd5d40dfa24196979c602c3d5c52cfd2d7b54350"
   },
   "web": [
