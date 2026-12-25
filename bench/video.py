@@ -73,12 +73,13 @@ class Dormer:
 
 class Chromium:
     """One browser and one FFmpeg per slice of the clip, all at once. The slices are then joined without encoding again."""
-    FLAGS = ['--use-angle=metal', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit']
+    # On top of the flags the shared driver sets. Metal wins from 1440p up and loses at 720p.
+    METAL = ['--use-angle=metal', '--ignore-gpu-blocklist']
 
-    def __init__(self, driver, url, size, pages, image, encoder):
+    def __init__(self, driver, url, size, pages, image, encoder, raster='metal'):
         self.dirs = [tempfile.TemporaryDirectory() for _ in range(pages)]
         self.image, self.encoder = image, encoder
-        self.pages = [driver(url, d.name, SCALE, self.FLAGS) for d in self.dirs]
+        self.pages = [driver(url, d.name, 1, self.METAL if raster == 'metal' else ()) for d in self.dirs]
         for p in self.pages:
             p.cdp('Emulation.setDeviceMetricsOverride', width=size[0], height=size[1], deviceScaleFactor=SCALE, mobile=False)
 
@@ -165,7 +166,7 @@ def stills(engine, frames):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--engines', default='dormer,6:95:ultrafast', help='dormer, or PAGES:JPEG_QUALITY|png:ENCODER')
+    parser.add_argument('--engines', default='dormer,6:95:ultrafast', help='dormer, or PAGES:JPEG_QUALITY|png:ENCODER[:cpu], where cpu turns Metal off')
     parser.add_argument('--pages', default='dashboard,motion')
     parser.add_argument('--codecs', default='h264')
     parser.add_argument('--sizes', default='1280x720', help='CSS pixels. The video is twice as wide and tall.')
@@ -186,8 +187,8 @@ def main():
                 if label == 'dormer':
                     engine = Dormer(root, name, size)
                 else:
-                    pages, image, encoder = label.split(':')
-                    engine = Chromium(Chrome, url+'index.html', size, int(pages), image, encoder)
+                    pages, *options = label.split(':')
+                    engine = Chromium(Chrome, url+'index.html', size, int(pages), *options)
                 with contextlib.closing(engine):
                     for codec in args.codecs.split(','):
                         times = []

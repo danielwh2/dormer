@@ -154,7 +154,7 @@ def react(root):
     call = binding()
     results = {}
     measure = MEASURE.replace('SCROLL', '0')
-    with tempfile.TemporaryDirectory() as profile, serve(str(root)) as url, closing(Chrome(url, profile, 2)) as chrome:
+    with tempfile.TemporaryDirectory() as profile, serve(str(root)) as url, closing(Chrome(url, profile, 1)) as chrome:
         for width in (800, 390):
             chrome.cdp('Emulation.setDeviceMetricsOverride', width=width, height=450, deviceScaleFactor=2, mobile=False)
             chrome.navigate(url)
@@ -190,7 +190,9 @@ def react(root):
 
 def run(chrome_type):
     with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as profile:
-        with closing(chrome_type('about:blank', profile, 2)) as chrome:
+        with closing(chrome_type('about:blank', profile, 1)) as chrome:
+            # Emulated 2x keeps text rows on CSS pixels. A real 2x scale rounds them to device pixels.
+            chrome.cdp('Emulation.setDeviceMetricsOverride', width=800, height=450, deviceScaleFactor=2, mobile=False)
             call = binding()
             results = {name:compare(call, chrome, Path(directory).resolve(), name, html)
                        for name,html in fixtures()}
