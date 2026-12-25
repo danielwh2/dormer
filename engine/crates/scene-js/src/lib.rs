@@ -26,7 +26,11 @@ pub struct JsEvalOutput {
     pub next_timer_ms: Option<f64>,
 }
 
-pub type SelectNodes = Box<dyn Fn(String) -> Option<Vec<usize>>>;
+/// Selector, plus the script's uncommitted tree as JSON rows of parent index, tag and attributes.
+/// Returns node IDs, or row numbers when a tree was passed.
+pub type SelectNodes = Box<dyn Fn(String, Option<String>) -> Option<Vec<usize>>>;
+/// Context tag and markup to JSON children: text, or [tag, attributes, children].
+pub type ParseHtml = Box<dyn Fn(String, String) -> Option<String>>;
 pub type LoadModule = Box<dyn Fn(&str, &str) -> Result<(String, String), String>>;
 
 pub trait JsEngine {
@@ -34,6 +38,7 @@ pub trait JsEngine {
     fn bind_module_loader(&mut self, load: LoadModule) -> Result<(), String>;
     fn module(&mut self, url: &str, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String>;
     fn bind_selector(&mut self, select: SelectNodes) -> Result<(), String>;
+    fn bind_parser(&mut self, parse: ParseHtml) -> Result<(), String>;
     fn seed_document(
         &mut self,
         url: &str,
@@ -504,6 +509,15 @@ impl JsEngine for QuickJsEngine {
         })
     }
 
+    fn bind_parser(&mut self, parse: ParseHtml) -> Result<(), String> {
+        self.ctx.with(|c| {
+            let parse = rquickjs::Function::new(c.clone(), parse).map_err(|e| e.to_string())?;
+            c.globals()
+                .set("__dormerParse", parse)
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn script(&mut self, source: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
         self.run_drain(
             &format!("globalThis.__dormerClockMs = {clock_ms};\n{source}\n;void 0"),
@@ -936,7 +950,10 @@ mod tests {
         let mut js = make_engine().unwrap();
         for i in 0..2000 {
             let now = 1.7982e12 + i as f64 * 1234.567_89; // 17 digits, like a wall clock
-            let due = js.eval("setTimeout(() => {}, 10); 0", now).unwrap().next_timer_ms;
+            let due = js
+                .eval("setTimeout(() => {}, 10); 0", now)
+                .unwrap()
+                .next_timer_ms;
             assert_eq!(due, Some(now + 10.0));
             assert_eq!(js.tick_timers(now + 10.0).unwrap().timers_fired, 1);
         }

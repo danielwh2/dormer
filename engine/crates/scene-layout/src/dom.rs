@@ -134,7 +134,7 @@ impl DomArena {
         Ok(count)
     }
 
-    fn parse_fragment_html(html: &str, context_tag: &str) -> Result<Self, &'static str> {
+    pub fn parse_fragment_html(html: &str, context_tag: &str) -> Result<Self, &'static str> {
         let sink = ArenaSink {
             arena: RefCell::new(Self::new()),
             names: RefCell::new(BTreeMap::new()),
@@ -251,6 +251,16 @@ impl DomArena {
             self.import_subtree(&frag, child, parent);
         }
         Ok(())
+    }
+
+    /// Build from rows in document order: parent row, tag and attributes. Row N is node N + 1.
+    pub fn from_rows(rows: Vec<(Option<usize>, String, BTreeMap<String, String>)>) -> Self {
+        let mut dom = Self::new();
+        for (parent, tag, attrs) in rows {
+            let id = dom.create_element(&tag, attrs);
+            dom.append_child(parent.map_or(dom.doc_id, |row| row + 1), id);
+        }
+        dom
     }
 
     fn import_subtree(&mut self, src: &DomArena, src_id: NodeId, dst_parent: NodeId) {

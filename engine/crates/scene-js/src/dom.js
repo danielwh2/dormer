@@ -354,6 +354,7 @@
   let modulePreload = false;
   const htmlNS = 'http://www.w3.org/1999/xhtml';
   const voidTags = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
+  const rawTags = new Set('style script xmp iframe noembed noframes noscript plaintext'.split(' '));
   const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const attr = s => escape(s).replaceAll('"', '&quot;');
   const validateName = name => {
@@ -488,7 +489,23 @@
       this.records.push(record);
     }
   };
+  // Until the next seed, lookups must follow the script's own tree. Text never affects them.
+  // `ids` is built on the first ID lookup and kept current, so scripts can look up as they build.
+  let live = null, snapshot = null, ids = null, moved = false, changed = false;
+  function touch(structure) {
+    snapshot = null;
+    changed = true;
+    if (structure) { live = null; moved = true; }
+  }
+  const isElement = node => node.nodeType === 1;
   function mutation(target, type, fields) {
+    if (type === 'attributes') {
+      touch(false);
+      if (ids && fields.attributeName === 'id') addId(target);
+    } else if (fields.addedNodes?.some(isElement) || fields.removedNodes?.some(isElement)) {
+      touch(true);
+      if (ids && fields.addedNodes && target.isConnected) descendants(fields.addedNodes.filter(isElement)).forEach(addId);
+    }
     let notified;
     for (let node=target; node; node=node.parentNode) {
       const subscriptions = observers.get(node);
@@ -682,18 +699,49 @@
       [Symbol.iterator]: () => tokens().values(),
     };
   }
-  function styleOf(element) {
+  // Split at top-level semicolons. Strings, comments, escapes and brackets can contain them.
+  function declarations(text) {
     const values = new Map();
+    const tokens = /\/\*[^]*?\*\/|"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|url\(\s*[^"'\s][^)]*\)|\\[^]|[^]/gi;
+    let part = '', depth = 0;
+    const end = () => {
+      const colon = part.indexOf(':'), value = part.slice(colon + 1).trim();
+      const name = part.slice(0, colon).trim();
+      if (colon > 0 && value) put(values, name.startsWith('--') ? name : name.toLowerCase(), value);
+      part = '';
+    };
+    for (const [token] of text.matchAll(tokens)) {
+      if (token.startsWith('/*')) continue;
+      if (token === ';' && !depth) { end(); continue; }
+      if ('([{'.includes(token)) depth++;
+      else if (')]}'.includes(token)) depth = Math.max(0, depth - 1);
+      part += token;
+    }
+    end();
+    return values;
+  }
+  // The last write wins over an earlier shorthand, as in the native style attribute.
+  function put(values, name, value) {
+    values.delete(name);
+    if (value) values.set(name, value);
+  }
+  function styleOf(element) {
+    let source = null, values;
+    const current = () => {
+      const text = element.getAttribute('style') || '';
+      if (text !== source) values = declarations(source = text);
+      return values;
+    };
+    const read = name => (current().get(name) || '').replace(/\s*!\s*important$/i, '');
     function setProperty(name, value) {
       const oldValue = element.getAttribute('style');
       value = String(value);
-      if (value) values.set(name, value);
-      else values.delete(name);
-      element.attrs.style = [...values].map(([k, v]) => k + ':' + v).join(';');
+      put(current(), name, value.trim());
+      element.attrs.style = source = [...values].map(([k, v]) => k + ':' + v).join(';');
       mutation(element, 'attributes', {attributeName:'style', oldValue});
       element.emit('set_style', { prop:name, value });
     }
-    const getPropertyValue = name => values.get(name) || '';
+    const getPropertyValue = name => read(String(name));
     function removeProperty(name) {
       const previous = getPropertyValue(name);
       setProperty(name, '');
@@ -701,7 +749,7 @@
     }
     return new Proxy({setProperty, getPropertyValue, removeProperty}, {
       set(_, name, value) { setProperty(cssName(name), value); return true; },
-      get(api, name) { return api[name] || values.get(cssName(name)) || ''; },
+      get(api, name) { return api[name] || (typeof name === 'string' ? read(cssName(name)) : undefined); },
     });
   }
   class Element extends Node {
@@ -766,10 +814,15 @@
       mutation(this, 'attributes', {attributeName:name, oldValue});
       this.emit('remove_attr', {name});
     }
-    get innerHTML() { return this.raw ?? this.childNodes.map(n => n.outerHTML).join(''); }
+    get innerHTML() {
+      const literal = rawTags.has(this.localName);
+      return this.raw ?? this.childNodes.map(n => literal && n.nodeType === 3 ? n.data : n.outerHTML).join('');
+    }
     set innerHTML(value) {
       this.replaceChildren();
       this.raw = String(value);
+      ids = null;
+      touch(true);
     }
     get outerHTML() {
       const attrs = Object.entries(this.attrs).map(([k,v]) => ' ' + validateName(k) + '="' + attr(v) + '"').join('');
@@ -790,26 +843,84 @@
     getContext() { return null; }
   }
 
-  function queryAll(selector) {
-    const matches = globalThis.__dormerSelect(String(selector));
-    if (!matches) throw new SyntaxError('Unsupported selector');
-    const ids = new Set(matches);
-    return globalThis.__dormerNodes.filter(node => ids.has(node.domId));
+  // Markup stays text until a lookup needs it. The same objects survive the commit.
+  function parseMarkup(element) {
+    const build = ([tag, attrs, children]) => {
+      const node = new Element(tag);
+      Object.assign(node.attrs, attrs);
+      attach(node, children);
+      return node;
+    };
+    const attach = (parent, children) => {
+      parent.childNodes = children.map(child => typeof child === 'string' ? new Text(child) : build(child));
+      for (const child of parent.childNodes) child.parentNode = parent;
+    };
+    const children = globalThis.__dormerParse?.(element.localName, element.raw);
+    if (!children) return;
+    element.raw = undefined;
+    attach(element, JSON.parse(children));
   }
+  // The given elements and everything below them, in document order.
+  function descendants(roots) {
+    const found = [], stack = [...roots].reverse();
+    for (let node; node = stack.pop();) {
+      found.push(node);
+      if (node.raw != null) parseMarkup(node);
+      const children = node.childNodes;
+      for (let i = children.length; i--;) if (children[i].nodeType === 1) stack.push(children[i]);
+    }
+    return found;
+  }
+  const elements = () => moved ? live ||= descendants(document.children) : globalThis.__dormerNodes;
+  function addId(node) {
+    const id = node.attrs.id;
+    if (!id) return;
+    const known = ids.get(id);
+    if (known) known.add(node);
+    else ids.set(id, new Set([node]));
+  }
+  // Entries can be stale, so each one is checked. Only duplicates need document order.
+  function withId(id) {
+    if (!ids) {
+      ids = new Map();
+      elements().forEach(addId);
+    }
+    const found = [...ids.get(id) || []].filter(n => n.attrs.id === id && n.isConnected);
+    return found.length > 1 ? elements().filter(n => n.attrs.id === id) : found;
+  }
+  function queryAll(selector) {
+    selector = String(selector);
+    const [, kind, name] = /^([#.]?)(-?[a-z_][\w-]*)$/i.exec(selector) || [];
+    if (kind === '#') return withId(name);
+    const all = elements();
+    if (kind === '.') return all.filter(n => n.attrs.class?.includes(name) && n.classList.contains(name));
+    if (name) return all.filter(n => n.localName === name.toLowerCase());
+    if (changed && !snapshot) {
+      const index = new Map(all.map((node, i) => [node, i]));
+      snapshot = JSON.stringify(all.map(n => [index.get(n.parentNode) ?? null, n.localName, n.attrs]));
+    }
+    const matches = globalThis.__dormerSelect(selector, changed ? snapshot : undefined);
+    if (!matches) throw new SyntaxError('Unsupported selector');
+    if (changed) return matches.map(i => all[i]);
+    const hits = new Set(matches);
+    return all.filter(node => hits.has(node.domId));
+  }
+  const only = tag => globalThis.__dormerNodes.find(n => n.localName === tag && n.isConnected) ||
+    elements().find(n => n.localName === tag) || null;
   class Document extends Node {
     constructor() { super(9); this.defaultView = globalThis; }
     get location() { return globalThis.location; }
     get baseURI() { return this.location.href; }
     getElementsByTagName(tag) {
       tag = String(tag).toLowerCase();
-      return globalThis.__dormerNodes.filter(n => tag === '*' || n.localName === tag);
+      return elements().filter(n => tag === '*' || n.localName === tag);
     }
     get title() { return globalThis.__dormerTitle; }
     set title(v) { globalThis.__dormerTitle = String(v); globalThis.__dormerOps.push({ op:'set_title', value:String(v) }); }
-    get body() { return globalThis.__dormerNodes.find(n => n.localName === 'body') || null; }
-    get head() { return globalThis.__dormerNodes.find(n => n.localName === 'head') || null; }
-    get documentElement() { return globalThis.__dormerNodes.find(n => n.localName === 'html') || null; }
-    getElementById(id) { return globalThis.__dormerNodes.find(n => n.id === id) || null; }
+    get body() { return only('body'); }
+    get head() { return only('head'); }
+    get documentElement() { return only('html'); }
+    getElementById(id) { return withId(String(id))[0] || null; }
     querySelector(sel) { return queryAll(sel)[0] || null; }
     querySelectorAll(sel) { return queryAll(sel); }
     createElement(tag) {
@@ -886,6 +997,8 @@
     document.childNodes = document._parts;
     document._parts = null;
     globalThis.__dormerNodes = nodes;
+    live = snapshot = ids = null;
+    moved = changed = false;
     for (const el of nodes) {
       const parts = el._parts;
       el._parts = null;

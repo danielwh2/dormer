@@ -75,6 +75,21 @@ struct SceneTab {
     forked_from: Option<String>,
 }
 
+/// Children as text, or [tag, attributes, children].
+fn json_children(dom: &DomArena, id: NodeId) -> Value {
+    dom.nodes[id]
+        .children
+        .iter()
+        .filter_map(|&child| match &dom.nodes[child].kind {
+            NodeKind::Element { tag, attrs, .. } => {
+                Some(json!([tag, attrs, json_children(dom, child)]))
+            }
+            NodeKind::Text(text) => Some(json!(text)),
+            _ => None,
+        })
+        .collect()
+}
+
 impl SceneTab {
     fn new(
         tab_id: &str,
@@ -157,6 +172,10 @@ impl SceneTab {
     fn js(&mut self) -> Result<&mut dyn JsEngine, String> {
         if self.js.is_none() {
             let mut js = make_engine()?;
+            js.bind_parser(Box::new(|tag, html| {
+                let dom = DomArena::parse_fragment_html(&html, &tag).ok()?;
+                Some(json_children(&dom, dom.find_first_tag("html")?).to_string())
+            }))?;
             if let Some(root) = self.local_root.clone() {
                 let assets = self.assets.clone();
                 js.bind_module_loader(Box::new(move |base, name| {
@@ -213,8 +232,12 @@ impl SceneTab {
         }
         // A retained JS callback must not keep replaced DOM arenas alive.
         let weak = Arc::downgrade(&self.dom);
-        js.bind_selector(Box::new(move |selector| {
-            let dom = weak.upgrade()?;
+        js.bind_selector(Box::new(move |selector, pending| {
+            let pending = pending.map(|rows| serde_json::from_str(&rows).map(DomArena::from_rows));
+            let (dom, first) = match pending {
+                Some(dom) => (Arc::new(dom.ok()?), 1),
+                None => (weak.upgrade()?, 0),
+            };
             let selectors = parse_selector_list(&selector);
             if selectors.0.is_empty() {
                 return None;
@@ -226,7 +249,7 @@ impl SceneTab {
                         dom.tag_name(n.id).is_some()
                             && selectors.0.iter().any(|s| matches_selector(&dom, n.id, s))
                     })
-                    .map(|n| n.id)
+                    .map(|n| n.id - first)
                     .collect(),
             )
         }))?;
@@ -2281,6 +2304,81 @@ mod tests {
                 &json!({"expression":"document.getElementById('q').value"})
             )["value"],
             "ab"
+        );
+    }
+
+    fn page_with(html: &str) -> EngineState {
+        let mut e = EngineState::new();
+        e.call(
+            "preview_open",
+            &json!({"url":"about:blank","clock":"manual"}),
+        );
+        let setup = format!("document.body.innerHTML = {}", json!(html));
+        assert!(e.call("preview_evaluate", &json!({"expression":setup}))["error"].is_null());
+        e
+    }
+
+    #[test]
+    fn queries_see_changes_from_the_same_script_turn() {
+        // Each script runs in one turn, before anything reaches the committed document.
+        for (script, expected) in [
+            ("a.className = 'new'; return [q('.old'), q('.new'), q('p.new'), q('p.old')]", json!(["", "a", "a", ""])),
+            ("a.id = 'z'; return [q('#a'), q('#z'), q('main > #z'), document.getElementById('a') === null, document.getElementById('z') === a]", json!(["", "z", "z", true, true])),
+            ("a.setAttribute('data-on','1'); const on = q('[data-on]'); a.removeAttribute('data-on'); return [on, q('[data-on=\"1\"]')]", json!(["a", ""])),
+            ("const n = document.createElement('i'); n.id = 'n'; a.after ? a.after(n) : a.parentNode.insertBefore(n, b); return [q('#a + i'), q('main > i'), document.getElementById('n') === n, document.getElementsByTagName('i').length]", json!(["n", "n", true, 1])),
+            ("const n = document.createElement('i'), k = document.createElement('u'); n.appendChild(k); k.id = 'a'; const one = document.getElementById('a') === a; a.parentNode.insertBefore(n, a); const two = document.getElementById('a') === k; n.remove(); return [one, two, document.getElementById('a') === a, document.querySelectorAll('#a').length]", json!([true, true, true, 1])),
+            ("b.remove(); return [q('#b'), q('main > p:last-child'), document.getElementById('b') === null, document.getElementsByTagName('p').length]", json!(["", "a", true, 1])),
+            ("a.parentNode.insertBefore(b, a); return [q('p'), q('p:first-child'), document.querySelectorAll('main > p').map(n => n.id).join()]", json!(["b", "b", "b,a"])),
+            ("a.innerHTML = '<u id=u class=\"x y\">1 &lt; 2</u><style>u > b{color:red}</style>'; const u = document.querySelector('#a > u.y'); u.title = ''; u.setAttribute('data-k','v'); return [q('p > u'), u.textContent, document.getElementById('u') === u]", json!(["u", "1 < 2", true])),
+        ] {
+            let mut e = page_with("<main><p id=a class=old></p><p id=b></p></main>");
+            let code = format!("(() => {{ const a = document.getElementById('a'), b = document.getElementById('b'), q = s => document.querySelector(s)?.id ?? ''; {script} }})()");
+            let r = e.call("preview_evaluate", &json!({"expression":code}));
+            assert_eq!(r["value"], expected, "{script}: {r}");
+        }
+        // Nodes parsed for a query keep their identity and edits through the commit.
+        let mut e = page_with("<main id=m></main>");
+        e.call("preview_evaluate", &json!({"expression":"document.getElementById('m').innerHTML = '<b id=k>x</b><style>#k{width:33px;display:block}</style>'; globalThis.k = document.querySelector('main > b'); k.setAttribute('data-k','v'); k.addEventListener('click', () => { k.textContent = 'hit'; })"}));
+        assert_eq!(
+            e.call("preview_act", &json!({"action":"click","locator":"#k"}))["value"],
+            true
+        );
+        let r = e.call("preview_evaluate", &json!({"expression":"[k === document.querySelector('[data-k=v]'), k.textContent, k.getBoundingClientRect().width]"}));
+        assert_eq!(r["value"], json!([true, "hit", 33]), "{r}");
+    }
+
+    #[test]
+    fn one_inline_style_change_keeps_the_others() {
+        let style = "width:100px;height:30px;background:url(\"data:image/png;base64,AA\");margin:1px 2px !important";
+        let html = format!("<p id=a style='{style}'>x</p>");
+        let read = "(() => { const a = document.getElementById('a'); return [a.style.width, a.style.height, a.style.color, a.style.margin, a.style.getPropertyValue('background')]; })()";
+        let expected = json!([
+            "100px",
+            "30px",
+            "red",
+            "1px 2px",
+            "url(\"data:image/png;base64,AA\")"
+        ]);
+        let mut e = page_with(&html);
+        // The second statement rewrites the whole body from script, in the same turn.
+        let change = "const a = document.getElementById('a'); a.style.color = 'red'; document.body.appendChild(document.createElement('span')); a.getAttribute('style')";
+        let r = e.call("preview_evaluate", &json!({"expression":format!("(() => {{ {} }})()", change.replace("a.getAttribute", "return a.getAttribute"))}));
+        assert!(r["value"].as_str().unwrap().contains("width:100px"), "{r}");
+        assert_eq!(
+            e.call("preview_evaluate", &json!({"expression":read}))["value"],
+            expected
+        );
+        let width = "document.getElementById('a').getBoundingClientRect().width";
+        assert_eq!(
+            e.call("preview_evaluate", &json!({"expression":width}))["value"],
+            100
+        );
+        // Replacing the attribute, removing it, and overriding a longhand all stay in step.
+        let r = e.call("preview_evaluate", &json!({"expression":"(() => { const a = document.getElementById('a'); a.setAttribute('style','margin-left:4px;margin:0'); a.style.marginLeft = '9px'; const one = a.getAttribute('style'); a.removeAttribute('style'); return [one, a.style.marginLeft, a.style.removeProperty('width')]; })()"}));
+        assert_eq!(
+            r["value"],
+            json!(["margin:0;margin-left:9px", "", ""]),
+            "{r}"
         );
     }
 
