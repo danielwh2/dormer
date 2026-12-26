@@ -504,6 +504,7 @@ fn control_text(dom: &DomArena, id: NodeId) -> (String, bool) {
         return (text.unwrap_or_default().trim().to_owned(), false);
     }
     match dom.attr(id, "value").filter(|v| !v.is_empty()) {
+        Some(value) if dom.is_password(id) => ("•".repeat(value.chars().count()), false),
         Some(value) => (value.to_owned(), false),
         None => (dom.attr(id, "placeholder").unwrap_or("").to_owned(), true),
     }

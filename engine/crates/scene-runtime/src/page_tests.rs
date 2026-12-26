@@ -271,6 +271,16 @@ fn classic_scripts_run_in_sloppy_mode_and_modules_stay_strict() {
         turns(&mut site.1, &["return [counter, loose, window.counter]"]),
         json!([1, true, 1])
     );
+    let (_site, strict) = Site::open(
+        "directive",
+        &[("index.html", "<script>'use strict'; counter = 1</script>")],
+    );
+    assert!(
+        strict["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("counter")),
+        "{strict}"
+    );
     let (_site, opened) = Site::open(
         "strict",
         &[(
@@ -563,4 +573,119 @@ fn text_a_script_puts_straight_into_a_table_row_is_laid_out() {
         "const r = document.getElementById('r'); r.append('loose'); r.prepend('first'); return 1";
     let read = "return document.getElementById('r').childNodes.length";
     assert_eq!(turns(&mut e, &[loose, read]), json!(4));
+}
+
+#[test]
+fn textarea_typing_appends_and_replays() {
+    let mut e = page_with("<textarea id=q>start</textarea>");
+    for text in [" one", "\ntwo"] {
+        let action = json!({"action":"type","locator":"#q","text":text});
+        assert_eq!(e.call("preview_act", &action)["value"], true);
+    }
+    assert_eq!(
+        e.call("tab_fork", &json!({"newTabId":"copy"}))["forkedFrom"],
+        "default"
+    );
+    let read = "document.querySelector('#q').value";
+    assert_eq!(
+        e.call(
+            "preview_evaluate",
+            &json!({"expression":read,"tabId":"copy"})
+        )["value"],
+        "start one\ntwo"
+    );
+    e.call(
+        "preview_act",
+        &json!({"action":"type","locator":"#q","text":"new","clear":true}),
+    );
+    assert_eq!(
+        e.call("preview_evaluate", &json!({"expression":read}))["value"],
+        "new"
+    );
+}
+
+#[test]
+fn idle_tab_frame_survives_history_eviction() {
+    let mut e = page_with("<p>Still here</p>");
+    let old = e.call("scene_query", &json!({}))["sceneId"].clone();
+    e.call(
+        "preview_open",
+        &json!({"tabId":"idle","url":"about:blank","clock":"manual"}),
+    );
+    for _ in 0..=MAX_SCENES {
+        assert!(step(&mut e, 1.)["error"].is_null());
+    }
+    let id = e.call("scene_query", &json!({"tabId":"idle"}))["sceneId"].clone();
+    let diff = json!({"fromSceneId":id,"toSceneId":id});
+    assert_eq!(e.call("scene_diff", &diff)["changed"], false);
+    assert!(e.call("scene_render", &json!({"sceneId":old}))["error"].is_string());
+    e.call("preview_close", &json!({"tabId":"idle"}));
+    assert!(e.call("scene_diff", &diff)["error"].is_string());
+}
+
+#[test]
+fn body_load_without_script_and_frame_cancellation() {
+    let (mut site, opened) = Site::open(
+        "body-load",
+        &[("index.html", r#"<body onload="document.title='ready'">"#)],
+    );
+    assert!(opened["error"].is_null(), "{opened}");
+    let e = &mut site.1;
+    assert_eq!(turns(e, &["return document.title"]), "ready");
+    turns(
+        e,
+        &["requestAnimationFrame(() => {
+        cancelAnimationFrame(other);
+        requestAnimationFrame(() => document.title = 'next');
+    });
+    const other = requestAnimationFrame(() => document.title = 'cancelled')"],
+    );
+    step(e, 16.);
+    assert_eq!(turns(e, &["return document.title"]), "ready");
+    step(e, 16.);
+    assert_eq!(turns(e, &["return document.title"]), "next");
+}
+
+#[test]
+fn custom_properties_keep_their_case_across_turns() {
+    let mut e = page_with("<div id=q style='--a:12px;width:var(--A,10px);height:var(--a)'></div>");
+    let size =
+        "const r=document.querySelector('#q').getBoundingClientRect(); return [r.width,r.height]";
+    assert_eq!(
+        turns(
+            &mut e,
+            &[
+                "document.querySelector('#q').style.setProperty('--A','47px')",
+                size
+            ]
+        ),
+        json!([47, 12])
+    );
+    assert_eq!(
+        turns(
+            &mut e,
+            &[
+                "document.querySelector('#q').style.removeProperty('--A')",
+                size
+            ]
+        ),
+        json!([10, 12])
+    );
+}
+
+#[test]
+fn password_values_stay_out_of_snapshots_and_queries() {
+    let mut e = page_with("<input type=PASSWORD value='private-text'>");
+    assert_eq!(
+        turns(&mut e, &["return document.querySelector('input').value"]),
+        "private-text"
+    );
+    for tool in ["preview_snapshot", "scene_query"] {
+        assert!(
+            !e.call(tool, &json!({}))
+                .to_string()
+                .contains("private-text"),
+            "{tool}"
+        );
+    }
 }

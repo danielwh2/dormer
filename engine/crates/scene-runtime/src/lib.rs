@@ -226,7 +226,12 @@ impl SceneTab {
             source: format!("__dormerLoad({done})").into(),
             module: false,
         };
-        let around = (!scripts.is_empty()).then(|| [event(0), event(1)]);
+        let onload = tab
+            .dom
+            .find_first_tag("body")
+            .and_then(|id| tab.dom.attr(id, "onload"))
+            .is_some_and(|code| !code.trim().is_empty());
+        let around = (onload || !scripts.is_empty()).then(|| [event(0), event(1)]);
         let (before, after) = (around.iter().map(|a| &a[0]), around.iter().map(|a| &a[1]));
         for script in before.chain(scripts.iter()).chain(after) {
             if began.elapsed() > Duration::from_secs(2) {
@@ -670,6 +675,16 @@ impl EngineState {
                 self.scenes.remove(&old);
             }
         }
+    }
+
+    // A quiet tab can outlive the shared history window.
+    fn frame(&self, id: &str) -> Option<&Arc<SceneFrame>> {
+        self.scenes.get(id).or_else(|| {
+            self.tabs
+                .values()
+                .map(|tab| &tab.latest_frame)
+                .find(|frame| frame.scene_id == id)
+        })
     }
 
     fn forget_tab_frames(&mut self, id: &str) {
@@ -1129,12 +1144,15 @@ impl EngineState {
                 let Some(text) = args["text"].as_str() else {
                     return err("invalid_arguments", "Missing text");
                 };
-                let prev = if args["clear"] == true {
-                    ""
+                let mut value = if args["clear"] == true {
+                    String::new()
+                } else if node.tag == "textarea" {
+                    tab.dom.text_content(did)
                 } else {
-                    tab.dom.attr(did, "value").unwrap_or("")
+                    tab.dom.attr(did, "value").unwrap_or("").to_owned()
                 };
-                detail["value"] = json!(format!("{prev}{text}"));
+                value.push_str(text);
+                detail["value"] = Value::String(value);
                 detail["data"] = json!(text);
             }
             ReplayEntry::Event(key, kind, detail)
@@ -1345,10 +1363,10 @@ impl EngineState {
             .get("threshold")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.01) as f32;
-        let Some(a) = self.scenes.get(from_id) else {
+        let Some(a) = self.frame(from_id) else {
             return err("unknown_scene", "Unknown fromSceneId");
         };
-        let Some(b) = self.scenes.get(to_id) else {
+        let Some(b) = self.frame(to_id) else {
             return err("unknown_scene", "Unknown toSceneId");
         };
         let pixel_ratio = if include_pixels {
@@ -1579,7 +1597,7 @@ impl EngineState {
 
     fn scene_render(&mut self, args: &Value) -> Value {
         let frame = if let Some(scene_id) = args.get("sceneId").and_then(|v| v.as_str()) {
-            let Some(cached) = self.scenes.get(scene_id) else {
+            let Some(cached) = self.frame(scene_id) else {
                 return err("unknown_scene", "Unknown sceneId");
             };
             if args
@@ -2516,7 +2534,7 @@ mod tests {
                     SIZE,
                 ],
             );
-            assert_eq!(size[0] == 77, false, "{step}");
+            assert_ne!(size[0], 77, "{step}");
             assert!(width.is_none_or(|w| size[0] == w), "{step}: {size}");
         }
     }

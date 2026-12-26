@@ -4,7 +4,7 @@
   globalThis.__dormerClockMs = 0;
   globalThis.__dormerSeq = 1;
   globalThis.__dormerTimers = [];
-  globalThis.__dormerRaf = [];
+  const frames = new Map();
   globalThis.__dormerNodes = [];
   globalThis.__dormerTitle = '';
 
@@ -121,6 +121,13 @@
     };
   }
   const months = 'January February March April May June July August September October November December'.split(' ');
+  // Both engines use Scene's locale rules, including prototype calls in page scripts.
+  for (const type of [Number, BigInt]) {
+    const valueOf = type.prototype.valueOf;
+    type.prototype.toLocaleString = function (locale, options) {
+      return new NumberFormat(locale, options).format(valueOf.call(this));
+    };
+  }
   NumberFormat.supportedLocalesOf = locales => getCanonicalLocales(locales).filter(locale => ['en','en-US'].includes(locale));
   const dateLocales = ['en', 'en-US', 'en-CA'];
   function DateTimeFormat(locale = 'en-US', options = {}) {
@@ -326,11 +333,11 @@
   };
   globalThis.requestAnimationFrame = (fn) => {
     const id = globalThis.__dormerSeq++;
-    globalThis.__dormerRaf.push({ id, fn });
+    frames.set(id, fn);
     return id;
   };
   globalThis.cancelAnimationFrame = (id) => {
-    globalThis.__dormerRaf = globalThis.__dormerRaf.filter(r => r.id !== id);
+    frames.delete(id);
   };
 
   function storage() {
@@ -1216,9 +1223,12 @@
     }
     globalThis.__dormerClockMs = nowMs;
     nesting = 0;
-    for (const r of frame ? globalThis.__dormerRaf.splice(0) : []) {
+    for (const id of frame ? [...frames.keys()] : []) {
+      if (!frames.has(id)) continue;
+      const callback = frames.get(id);
+      frames.delete(id);
       fired++;
-      r.fn(nowMs);
+      callback(nowMs);
     }
     // Promise callbacks run after this returns. They continue the timers that just fired.
     nesting = deepest;

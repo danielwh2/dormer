@@ -365,29 +365,27 @@ impl QuickJsEngine {
         })
     }
 
-    fn run_drain(&self, script: &str, tick: bool) -> Result<JsEvalOutput, String> {
-        self.execute(script, tick, None)
-    }
-
     fn execute(
         &self,
         script: &str,
+        clock_ms: f64,
         tick: bool,
-        module: Option<(&str, f64)>,
+        module: Option<&str>,
     ) -> Result<JsEvalOutput, String> {
         let boot = self.rooted
             && !self.started_modules
-            && module.is_some_and(|(url, _)| url.starts_with("kit://app/"));
+            && module.is_some_and(|url| url.starts_with("kit://app/"));
         let execution = if boot { MODULE_INIT_BUDGET } else { JS_BUDGET };
         self.budget.start(module.is_some());
         let result = self.ctx.with(|c| {
             let js_error = |error| describe_error(&c, error);
             c.eval::<(), _>("globalThis.__dormerBegin()")
                 .map_err(js_error)?;
-            let value: rquickjs::Value = if let Some((url, clock)) = module {
-                c.globals()
-                    .set("__dormerClockMs", clock)
-                    .map_err(js_error)?;
+            // Keep the directive prologue of classic scripts at byte zero.
+            c.globals()
+                .set("__dormerClockMs", clock_ms)
+                .map_err(js_error)?;
+            let value: rquickjs::Value = if let Some(url) = module {
                 let entry = modules::declare(&c, url, script).map_err(js_error)?;
                 if Instant::now() >= self.budget.hard_stop.get() {
                     return Err("Module compilation timed out".into());
@@ -500,7 +498,7 @@ impl JsEngine for QuickJsEngine {
         if self.rooted && url.starts_with("kit://app/") {
             self.rt.set_memory_limit(64 * 1024 * 1024);
         }
-        let result = self.execute(code, false, Some((url, clock_ms)));
+        let result = self.execute(code, clock_ms, false, Some(url));
         self.rt.run_gc();
         self.started_modules = true;
         result
@@ -534,10 +532,7 @@ impl JsEngine for QuickJsEngine {
     }
 
     fn script(&mut self, source: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(
-            &format!("globalThis.__dormerClockMs = {clock_ms};\n{source}\n;void 0"),
-            false,
-        )
+        self.execute(&format!("{source}\n;void 0"), clock_ms, false, None)
     }
 
     fn seed_document(
@@ -570,19 +565,20 @@ impl JsEngine for QuickJsEngine {
     }
 
     fn eval(&mut self, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        let code = serde_json::to_string(code).map_err(|e| e.to_string())?;
-        self.run_drain(
-            &format!("globalThis.__dormerClockMs = {clock_ms}; __dormerEval({code})"),
+        self.execute(
+            &format!("__dormerEval({})", json!(code)),
+            clock_ms,
             false,
+            None,
         )
     }
 
     fn tick(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__dormerTick({clock_ms})"), true)
+        self.execute("__dormerTick(__dormerClockMs)", clock_ms, true, None)
     }
 
     fn tick_timers(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__dormerTick({clock_ms}, false)"), true)
+        self.execute("__dormerTick(__dormerClockMs, false)", clock_ms, true, None)
     }
 
     fn dispatch_event(
@@ -592,13 +588,11 @@ impl JsEngine for QuickJsEngine {
         detail: &Value,
         clock_ms: f64,
     ) -> Result<JsEvalOutput, String> {
-        let k = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
-        let ev = serde_json::to_string(event_type).unwrap_or_else(|_| "\"\"".into());
-        let d = serde_json::to_string(detail).unwrap_or_else(|_| "{}".into());
         let code = format!(
-            "globalThis.__dormerClockMs = {clock_ms}; globalThis.__dormerDispatch({k}, {ev}, {d}); true"
+            "__dormerDispatch(...{}); true",
+            json!([key, event_type, detail])
         );
-        self.run_drain(&code, false)
+        self.execute(&code, clock_ms, false, None)
     }
 }
 
@@ -966,7 +960,7 @@ mod tests {
         // A due time parsed one bit low never fires, and a live tab then stalls.
         let mut js = make_engine().unwrap();
         for i in 0..2000 {
-            let now = 1.7982e12 + i as f64 * 1234.567_89; // 17 digits, like a wall clock
+            let now = 1.7982e12 + i as f64 * 1_234.567_89; // 17 digits, like a wall clock
             let due = js
                 .eval("setTimeout(() => {}, 10); 0", now)
                 .unwrap()
@@ -1064,12 +1058,24 @@ mod tests {
             .eval(
                 "(() => {
             const usd = new Intl.NumberFormat('en-US',{style:'currency', currency:'USD'});
-            return [usd.format(1005.005), usd.format(-6), Intl.NumberFormat().format(123456.78)];
+            return [usd.format(1005.005), usd.format(-6), Intl.NumberFormat().format(123456.78),
+                (18420).toLocaleString('en-US'), (18420).toLocaleString('en', {useGrouping:false}),
+                (9007199254740993n).toLocaleString()];
         })()",
                 0.0,
             )
             .unwrap();
-        assert_eq!(result.value, json!(["$1,005.01", "-$6.00", "123,456.78"]));
+        assert_eq!(
+            result.value,
+            json!([
+                "$1,005.01",
+                "-$6.00",
+                "123,456.78",
+                "18,420",
+                "18420",
+                "9,007,199,254,740,993"
+            ])
+        );
         assert!(js.eval("new Intl.NumberFormat('fr')", 0.0).is_err());
     }
 
