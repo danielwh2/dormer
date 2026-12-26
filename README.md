@@ -6,6 +6,16 @@ Dormer lets Mac apps, scripts and AI agents open web pages, click buttons, inspe
 
 ## Which engine should I use?
 
+```mermaid
+flowchart TD
+    A["What are you opening?"] --> B["A website or sign-in page"]
+    A --> C["Trusted local HTML"]
+    B --> W["WebKit"]
+    C --> D{"Need a manual clock or replay?"}
+    D -->|Yes| S["Scene"]
+    D -->|No| W
+```
+
 - **WebKit** is the default. Use it for live websites, sign-in flows or a web view inside your app. You can click and scroll in the background without moving your cursor. WebKit needs a logged-in Mac desktop.
 - **Scene** is an experimental Rust engine for trusted local HTML. You control the clock, so you can pause an animation, inspect the layout or try a change on a copy of the page. It supports a subset of browser APIs and CSS.
 
@@ -13,7 +23,12 @@ Dormer lets Mac apps, scripts and AI agents open web pages, click buttons, inspe
 
 From the repository root, run `make` to build the CLI. You’ll need Apple’s Command Line Tools, [Blood](https://github.com/anomalyco/blood) 0.0.19, Rust and Cargo. If you already have the SDK, use `bin/dormer` in the extracted folder instead of `build/dormer`.
 
-This example schedules a title change after 50 milliseconds. With Scene’s clock paused, the title stays the same until you advance time.
+Run this example to see how Scene handles a timer. You can leave the clock paused for a minute and the page will still say `Waiting`.
+
+| Scene time | What happens | Page title |
+| --- | --- | --- |
+| 0 ms | You set a timer | **Waiting** |
+| 50 ms | You advance the clock and the timer fires | **Ready** |
 
 ```sh
 build/dormer session <<'JSONL'
