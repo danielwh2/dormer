@@ -478,13 +478,24 @@ fn a_title_set_with_a_head_change_is_kept() {
 
 #[test]
 fn descendant_selectors_try_every_ancestor() {
-    let mut e = page_with("<style>.x > div p{width:55px} .x > div > div + section i{width:9px;display:block}</style><div class=x><div><div><p id=p>t</p></div><section><b><i id=i>i</i></b></section></div></div>");
-    let read = "const w = id => document.getElementById(id).getBoundingClientRect().width;
-      return [document.querySelectorAll('.x > div p').length, document.querySelector('.x > div > div + section i')?.id, w('p'), w('i')]";
-    assert_eq!(turns(&mut e, &[read]), json!([1, "i", 55, 9]));
-    // The same once the script has changed the page in this turn.
-    let changed = format!("document.body.appendChild(document.createElement('u')); {read}");
-    assert_eq!(turns(&mut e, &[&changed]), json!([1, "i", 55, 9]));
+    for depth in 1..=8 {
+        let nested = format!(
+            "{}<p id=p>t</p>{}",
+            "<div>".repeat(depth),
+            "</div>".repeat(depth)
+        );
+        let mut e = page_with(&format!("<style>.x > div p{{width:55px}} .x > div > div + section i{{width:9px;display:block}}</style><div class=x><div>{nested}<section><b><i id=i>i</i></b></section></div></div>"));
+        let read = "const w = id => document.getElementById(id).getBoundingClientRect().width;
+          return [document.querySelectorAll('.x > div p').length, document.querySelector('.x > div > div + section i')?.id, w('p'), w('i')]";
+        let changed = format!("document.body.appendChild(document.createElement('u')); {read}");
+        for script in [read, &changed, read] {
+            assert_eq!(
+                turns(&mut e, &[script]),
+                json!([1, "i", 55, 9]),
+                "depth {depth}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -503,25 +514,29 @@ fn a_font_split_by_script_loads_its_latin_file() {
       @font-face{font-family:'Split';src:url(latin-ext.ttf);unicode-range:U+0100-02BA,U+02BD-02C5,U+1E00-1E9F}
       @font-face{font-family:'Split';src:url(latin.ttf);unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-206F}
       p{font-family:Split}";
-    std::fs::write(site.0.join("fonts.css"), css).unwrap();
     std::fs::write(
         site.0.join("index.html"),
         "<link rel=stylesheet href=fonts.css><p>text</p>",
     )
     .unwrap();
-    let root = site.0.clone();
-    let opened = site.1.call(
-        "preview_open",
-        &json!({"url":"kit://app/index.html","root":root,"clock":"manual"}),
-    );
-    assert!(opened["error"].is_null(), "{opened}");
     let latin = std::fs::read(site.0.join("latin.ttf")).unwrap();
-    let font = &site.1.tabs["default"].dom.fonts["split"];
-    assert!(
-        font.bytes[..] == latin[..],
-        "loaded {} bytes",
-        font.bytes.len()
-    );
+    let mut rules: Vec<_> = css.lines().collect();
+    for _ in 0..3 {
+        std::fs::write(site.0.join("fonts.css"), rules.join("\n")).unwrap();
+        let opened = site.1.call(
+            "preview_open",
+            &json!({"url":"kit://app/index.html","root":site.0,"clock":"manual"}),
+        );
+        assert!(opened["error"].is_null(), "{opened}");
+        let font = &site.1.tabs["default"].dom.fonts["split"];
+        assert!(
+            font.bytes[..] == latin[..],
+            "loaded {} bytes",
+            font.bytes.len()
+        );
+        site.1.call("preview_close", &json!({}));
+        rules[..3].rotate_left(1);
+    }
 }
 
 #[test]
@@ -680,18 +695,24 @@ fn custom_properties_keep_their_case_across_turns() {
 
 #[test]
 fn password_values_stay_out_of_snapshots_and_queries() {
-    let mut e = page_with("<input type=PASSWORD value='private-text'>");
-    assert_eq!(
-        turns(&mut e, &["return document.querySelector('input').value"]),
-        "private-text"
-    );
-    for tool in ["preview_snapshot", "scene_query"] {
-        assert!(
-            !e.call(tool, &json!({}))
-                .to_string()
-                .contains("private-text"),
-            "{tool}"
-        );
+    for kind in ["PASSWORD", "Password", "password"] {
+        let mut e = page_with(&format!("<input type={kind} value='private-text'>"));
+        for secret in ["private-text", "new-secret-東京", "longer-secret-1234"] {
+            let write = format!("document.querySelector('input').value={}", json!(secret));
+            assert_eq!(
+                turns(
+                    &mut e,
+                    &[&write, "return document.querySelector('input').value"]
+                ),
+                secret
+            );
+            for tool in ["preview_snapshot", "scene_query"] {
+                assert!(
+                    !e.call(tool, &json!({})).to_string().contains(secret),
+                    "{tool}: {kind}"
+                );
+            }
+        }
     }
 }
 

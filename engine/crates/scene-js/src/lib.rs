@@ -1228,6 +1228,23 @@ mod tests {
     }
 
     #[test]
+    fn local_calendar_matches_utc_across_month_and_dst_boundaries() {
+        let mut js = make_engine().unwrap();
+        for year in [1969, 2000, 2024, 2026, 2100] {
+            let source = format!("(() => {{
+                for(let month=0;month<12;month++) for(const day of [0,1,8,25,31]) {{
+                    const t=Date.UTC({year},month,day,1,30);
+                    const d=new Date(t);
+                    if (d.getTimezoneOffset()!==0 || d.getDate()!==d.getUTCDate() ||
+                        d.getHours()!==d.getUTCHours() || Date.parse(d.toISOString().slice(0,-1))!==t) return false;
+                }}
+                return true;
+            }})()");
+            assert_eq!(js.eval(&source, 0.).unwrap().value, true, "year {year}");
+        }
+    }
+
+    #[test]
     fn a_module_tag_already_imported_is_not_evaluated_again() {
         let mut js = make_engine().unwrap();
         let b = (
