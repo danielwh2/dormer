@@ -1330,6 +1330,39 @@ mod tests {
     }
 
     #[test]
+    fn sweep_equals_cell_count_for_every_pair_on_a_three_by_three_grid() {
+        let mut cases = vec![];
+        for x in 0..=3 {
+            for y in 0..=3 {
+                for right in x..=3 {
+                    for bottom in y..=3 {
+                        let r = Rect {
+                            x: x as f32,
+                            y: y as f32,
+                            w: (right - x) as f32,
+                            h: (bottom - y) as f32,
+                        };
+                        let mut bits = 0u16;
+                        for i in x..right {
+                            for j in y..bottom {
+                                bits |= 1 << (3 * i + j);
+                            }
+                        }
+                        cases.push((r, bits));
+                    }
+                }
+            }
+        }
+        for &(a, mask) in &cases {
+            for &(b, other) in &cases {
+                assert_eq!(union_area(&[a, b]), (mask | other).count_ones() as f32);
+                assert_eq!(a.intersection(&b), b.intersection(&a));
+                assert_eq!(a.intersection(&b).is_some(), mask & other != 0);
+            }
+        }
+    }
+
+    #[test]
     fn wcag_and_apca_distinguish_high_and_low_contrast() {
         let hi = wcag_contrast(Rgba::WHITE, Rgba::BLACK);
         let lo = wcag_contrast(

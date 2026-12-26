@@ -23,7 +23,13 @@ METAL = os.getenv('GPU') == '1'
 def build_swift(package, work):
     # Blood 0.0.19 rejects final-link flags when producing a static archive.
     # Transfer the runtime's libraries to the Clang module in a private copy.
-    for folder in ('contract', 'web', 'media', 'scene', 'registry', 'runtime', 'cli', 'cabi'):
+    workspace = (ROOT / 'workspace.blood').read_text()
+    members = re.search(r'members:\s*(\[[^]]*\])', workspace)
+    if not members:
+        raise ValueError('Missing workspace members')
+    for folder in json.loads(members[1]):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', folder):
+            raise ValueError(f'Invalid workspace member {folder!r}')
         shutil.copytree(ROOT / folder, work / folder, ignore=shutil.ignore_patterns('build'))
     shutil.copy2(ROOT / 'workspace.blood', work)
     manifest = work / 'runtime/package.blood'
@@ -115,6 +121,7 @@ def declarations(catalog):
 def assemble(package, work):
     build_swift(package, work)
     for target, source in {
+        'bin/dormer-worker': BUILD / 'dormer-worker',
         'bin/dormer': BUILD / 'dormer', 'include/dormer.h': BUILD / 'dormer.h',
         'lib/libdormer.dylib': BUILD / 'libdormer.dylib', 'lib/dormer.node': BUILD / 'dormer.node',
         'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',

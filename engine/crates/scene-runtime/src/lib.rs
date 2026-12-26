@@ -26,8 +26,11 @@ const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CACHED_PNG: usize = 4 * 1024 * 1024;
 const MAX_INLINE_PNG: usize = 24 * 1024 * 1024;
 
+type JsFactory = fn() -> Result<Box<dyn JsEngine>, String>;
+
 #[derive(Clone)]
 struct DocumentStart {
+    make_js: JsFactory,
     sheets: Arc<[(String, String)]>,
     scripts: Arc<[Script]>,
     dom: Arc<DomArena>,
@@ -226,7 +229,12 @@ impl SceneTab {
             source: format!("__dormerLoad({done})").into(),
             module: false,
         };
-        let around = (!scripts.is_empty()).then(|| [event(0), event(1)]);
+        let onload = tab
+            .dom
+            .find_first_tag("body")
+            .and_then(|id| tab.dom.attr(id, "onload"))
+            .is_some_and(|code| !code.trim().is_empty());
+        let around = (onload || !scripts.is_empty()).then(|| [event(0), event(1)]);
         let (before, after) = (around.iter().map(|a| &a[0]), around.iter().map(|a| &a[1]));
         for script in before.chain(scripts.iter()).chain(after) {
             if began.elapsed() > Duration::from_secs(2) {
@@ -259,7 +267,7 @@ impl SceneTab {
     // Static queries and forks need neither a JS heap nor a second layout pass.
     fn js(&mut self) -> Result<&mut dyn JsEngine, String> {
         if self.js.is_none() {
-            let mut js = make_engine()?;
+            let mut js = (self.start.make_js)()?;
             js.bind_parser(Box::new(|tag, html| {
                 let dom = DomArena::parse_fragment_html(&html, &tag).ok()?;
                 Some(json_children(&dom, dom.find_first_tag("html")?).to_string())
@@ -316,7 +324,7 @@ impl SceneTab {
             });
             if tag == "html" {
                 node["viewport"] = json!(self.viewport);
-                node["modulePreload"] = json!(self.local_root.is_some());
+                node["modulePreload"] = json!(self.local_root.is_some() && js.supports_modules());
             }
             nodes.push(node);
         }
@@ -438,7 +446,7 @@ impl SceneTab {
             // Commit timer mutations where they occur. Only the requested sample
             // runs requestAnimationFrame, even across several timer boundaries.
             let start = Instant::now();
-            while let Some(due) = self.next_timer_ms.filter(|due| *due < tick_end) {
+            while let Some(due) = self.next_timer_ms.filter(|due| *due <= tick_end) {
                 let spent = fired >= 10000 || start.elapsed() > Duration::from_secs(2);
                 if spent && *mode == ClockMode::Live && due > self.clock_ms {
                     // A long idle gap is not a page failure. Commit the time reached and skip
@@ -626,6 +634,7 @@ struct CachedPng {
 }
 
 pub struct EngineState {
+    make_js: JsFactory,
     last_png: Option<CachedPng>,
     tabs: BTreeMap<String, SceneTab>,
     scenes: HashMap<String, Arc<SceneFrame>>,
@@ -641,12 +650,17 @@ impl Default for EngineState {
 
 impl EngineState {
     pub fn new() -> Self {
+        Self::with_js(make_engine, 0)
+    }
+
+    pub fn with_js(make_js: JsFactory, scene_seq: u64) -> Self {
         Self {
+            make_js,
             last_png: None,
             tabs: BTreeMap::new(),
             scenes: HashMap::new(),
             scene_order: VecDeque::new(),
-            scene_seq: 0,
+            scene_seq,
         }
     }
 
@@ -670,6 +684,16 @@ impl EngineState {
                 self.scenes.remove(&old);
             }
         }
+    }
+
+    // A quiet tab can outlive the shared history window.
+    fn frame(&self, id: &str) -> Option<&Arc<SceneFrame>> {
+        self.scenes.get(id).or_else(|| {
+            self.tabs
+                .values()
+                .map(|tab| &tab.latest_frame)
+                .find(|frame| frame.scene_id == id)
+        })
     }
 
     fn forget_tab_frames(&mut self, id: &str) {
@@ -1007,6 +1031,7 @@ impl EngineState {
             &mut transitions,
         );
         let start = DocumentStart {
+            make_js: self.make_js,
             scripts: scripts.into(),
             sheets: sheets.into(),
             dom: Arc::new(dom),
@@ -1129,12 +1154,15 @@ impl EngineState {
                 let Some(text) = args["text"].as_str() else {
                     return err("invalid_arguments", "Missing text");
                 };
-                let prev = if args["clear"] == true {
-                    ""
+                let mut value = if args["clear"] == true {
+                    String::new()
+                } else if node.tag == "textarea" {
+                    tab.dom.text_content(did)
                 } else {
-                    tab.dom.attr(did, "value").unwrap_or("")
+                    tab.dom.attr(did, "value").unwrap_or("").to_owned()
                 };
-                detail["value"] = json!(format!("{prev}{text}"));
+                value.push_str(text);
+                detail["value"] = Value::String(value);
                 detail["data"] = json!(text);
             }
             ReplayEntry::Event(key, kind, detail)
@@ -1345,10 +1373,10 @@ impl EngineState {
             .get("threshold")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.01) as f32;
-        let Some(a) = self.scenes.get(from_id) else {
+        let Some(a) = self.frame(from_id) else {
             return err("unknown_scene", "Unknown fromSceneId");
         };
-        let Some(b) = self.scenes.get(to_id) else {
+        let Some(b) = self.frame(to_id) else {
             return err("unknown_scene", "Unknown toSceneId");
         };
         let pixel_ratio = if include_pixels {
@@ -1579,7 +1607,7 @@ impl EngineState {
 
     fn scene_render(&mut self, args: &Value) -> Value {
         let frame = if let Some(scene_id) = args.get("sceneId").and_then(|v| v.as_str()) {
-            let Some(cached) = self.scenes.get(scene_id) else {
+            let Some(cached) = self.frame(scene_id) else {
                 return err("unknown_scene", "Unknown sceneId");
             };
             if args
@@ -1779,6 +1807,21 @@ fn open_root(root: &str) -> Result<File, String> {
     } else {
         root
     };
+    // The worker may read its granted directory but cannot open each ancestor.
+    // O_NOFOLLOW_ANY checks the entire path atomically on macOS.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if root.split('/').any(|p| matches!(p, "." | "..")) {
+            return Err("Invalid root path segment".into());
+        }
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_DIRECTORY)
+            .open(root)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
     open_beneath(File::open("/").map_err(|e| e.to_string())?, root, true)
 }
 
@@ -2062,6 +2105,15 @@ mod tests {
             .unwrap();
         symlink("next.html", root.join("link.html")).unwrap();
         symlink(".", root.join("sub")).unwrap();
+        symlink("root", temp.join("alias")).unwrap();
+        for path in [
+            temp.join("alias"),
+            temp.join("alias/sub"),
+            root.join(".."),
+            root.join("index.html"),
+        ] {
+            assert!(open_root(path.to_str().unwrap()).is_err(), "{path:?}");
+        }
         let mut e = EngineState::new();
         let request = json!({"url":"kit://app/features.html","root":root,"backend":"auto"});
         for html in [
@@ -2516,7 +2568,7 @@ mod tests {
                     SIZE,
                 ],
             );
-            assert_eq!(size[0] == 77, false, "{step}");
+            assert_ne!(size[0], 77, "{step}");
             assert!(width.is_none_or(|w| size[0] == w), "{step}: {size}");
         }
     }

@@ -76,6 +76,7 @@ try {
   request('preview_close', {tabId: 'child'});
   request('preview_close');
   const run = spawnSync(executable, ['session'], {
+    env: {...process.env, DORMER_SCENE_ROOT: root},
     maxBuffer: 32*1024*1024,
     input: commands.map(cmd => JSON.stringify(cmd)).join('\n') + '\n', encoding: 'utf8', timeout: 15000,
   });
@@ -84,6 +85,7 @@ try {
   assert.equal(replies.length, commands.length);
   replies.forEach((reply, i) => assert(!reply.error, commands[i].name + ' failed: ' + JSON.stringify(reply)));
   assert.equal(replies[open].backend, 'scene');
+  if (process.env.DORMER_SCENE_WORKER) assert.equal(replies[open].worker, true);
   if (hexi) {
     const box = replies[shell].nodes[0]?.box;
     assert.equal(box?.w,640,JSON.stringify(box));

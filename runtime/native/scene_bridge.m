@@ -75,7 +75,9 @@ Object SceneRustCall(NSString *name, Object args) {
     if (!needed) {
         size_t length = 0;
         dormer_scene_last_error(buf.mutableBytes, buf.length, &length);
-        return Failure(length ? Text(buf.bytes, MIN(length,buf.length)) : @"Scene FFI call failed");
+        NSString *reason = length ? Text(buf.bytes, MIN(length,buf.length)) : @"Scene FFI call failed";
+        if ([reason hasPrefix:@"Scene worker lost:"]) return Problem(@"worker_lost", reason);
+        return Failure(reason);
     }
     if (needed > buf.length) {
         buf.length = (NSUInteger)needed;
@@ -128,7 +130,7 @@ static NSString *const WKSceneScript = @
     "const inputRoles = {checkbox:'checkbox',radio:'radio',button:'button',submit:'button',range:'slider'};"
     "const nodes = [];"
     "const ids = new WeakMap();"
-    "const keys = globalThis.__dormerSceneKeys ||= {map:new WeakMap(), next:0};"
+    "const keys = globalThis.__dormerSceneKeys ||= {map:new WeakMap(), prefix:crypto.getRandomValues(new Uint32Array(4)).join('-'), next:0};"
     "const walker = document.createTreeWalker(document, 1);"
     "let paintOrder = 0, budget = 20000;"
     "const vw = innerWidth, vh = innerHeight;"
@@ -152,7 +154,7 @@ static NSString *const WKSceneScript = @
     "  const id = nodes.length;"
     "  ids.set(el, id);"
     "  const parent = el.parentElement && ids.has(el.parentElement) ? ids.get(el.parentElement) : -1;"
-    "  if (!keys.map.has(el)) keys.map.set(el, 'wk:' + keys.next++);"
+    "  if (!keys.map.has(el)) keys.map.set(el, 'wk:' + keys.prefix + ':' + keys.next++);"
     "  nodes.push({id, nodeKey:keys.map.get(el), parent, tag, role:elRole, name, box, clip:{x:0,y:0,w:vw,h:vh},"
     "    paintOrder:paintOrder++, occludedBy:null, interactive, focusable:el.tabIndex>=0});"
     "}"

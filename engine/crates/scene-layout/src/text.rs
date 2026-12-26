@@ -171,7 +171,7 @@ impl<'a> TextMeasurer<'a> {
                 raw.split_whitespace().collect::<Vec<_>>().join(" ")
             };
             let width = measure(&para);
-            if width <= limit || !para.contains(' ') {
+            if width <= limit || !para.contains([' ', '-']) {
                 lines.push(para);
                 widths.push(width);
                 continue;
@@ -181,10 +181,15 @@ impl<'a> TextMeasurer<'a> {
             let space = measure(" ");
             let mut current = String::new();
             let mut used = 0.0;
-            let mut started = false;
-            for word in para.split(' ') {
+            let mut gap = false;
+            for piece in para.split_inclusive([' ', '-']) {
+                // A visible hyphen stays on the first line. A space at a break does not.
+                let word = piece.strip_suffix(' ').unwrap_or(piece);
                 let w = measure(word);
-                if started && !word.is_empty() && used + space + w > limit {
+                if !current.is_empty()
+                    && !word.is_empty()
+                    && used + (if gap { space } else { 0.0 }) + w > limit
+                {
                     last_line_wrapped = true;
                     soft_wrapped = true;
                     let line = current.trim_end_matches(' ');
@@ -192,15 +197,16 @@ impl<'a> TextMeasurer<'a> {
                     lines.push(line.to_owned());
                     current.clear();
                     used = 0.0;
-                    started = false;
-                }
-                if started {
+                } else if gap {
                     current.push(' ');
                     used += space;
                 }
                 current.push_str(word);
                 used += w;
-                started = true;
+                gap = piece.ends_with(' ');
+            }
+            if gap {
+                current.push(' ');
             }
             widths.push(measure(&current));
             lines.push(current);

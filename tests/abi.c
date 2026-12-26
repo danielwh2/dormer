@@ -9,7 +9,10 @@ static void check(const char *name, const char *args, const char *expect) {
     size_t n = dormer_call((const uint8_t *)name, strlen(name), (const uint8_t *)args, strlen(args), tiny, sizeof tiny);
     assert(n > 2 && tiny[0] == 13 && tiny[1] == 42);
     uint8_t *bytes = calloc(n+1,1);
-    assert(bytes && dormer_read(bytes,n) == n && dormer_read(bytes,n) == 0);
+    assert(bytes && dormer_read(NULL,0) == n);
+    assert(dormer_read(bytes,n-1) == n);
+    for (size_t i=0; i<=n; ++i) assert(bytes[i] == 0);
+    assert(dormer_read(bytes,n) == n && dormer_read(bytes,n) == 0);
     if (!strstr((char *)bytes,expect)) fprintf(stderr,"%s: %s\n",name,bytes);
     assert(strstr((char *)bytes,expect));
     free(bytes);

@@ -1347,6 +1347,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "scene-ffi"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "scene-gpu",
  "scene-ir",
  "scene-runtime",
@@ -1389,10 +1390,12 @@ dependencies = [
 name = "scene-js"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "core-foundation",
  "core-foundation-sys",
  "getrandom",
  "icu_locale_core",
+ "libc",
  "rquickjs",
  "serde_json",
  "unicode-segmentation",

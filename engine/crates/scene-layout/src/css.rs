@@ -1026,7 +1026,6 @@ pub fn ua_defaults(tag: &str, style: &mut ComputedStyle) {
             style.border_radius = 3.0;
             style.background_color = Rgba::WHITE;
             style.color = Rgba::BLACK;
-            style.min_width = LengthVal::Px(140.0);
             style.min_height = LengthVal::Px(26.0);
             style.font_size = 13.0;
         }

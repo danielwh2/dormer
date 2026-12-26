@@ -835,8 +835,10 @@ mod tests {
             })
             .collect();
         let frame = rgba(&list, &[]).unwrap();
-        let at = (890 * 1600 + 1590) * 4;
-        assert_eq!(frame.rgba[at..at + 4], [22, 38, 58, 255]);
+        // Every pixel in the untouched bottom strip must survive tile pressure.
+        assert!(frame.rgba[880 * 1600 * 4..]
+            .chunks_exact(4)
+            .all(|pixel| pixel == [22, 38, 58, 255]));
     }
 
     #[cfg(target_os = "macos")]

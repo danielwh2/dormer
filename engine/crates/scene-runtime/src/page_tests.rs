@@ -147,7 +147,7 @@ const CHANGE: &str = "const root = document.getElementById('root'), before = sha
   const rand = n => Math.floor(Math.random() * n), pick = list => list[rand(list.length)];
   for (let i = 1 + rand(6); i--;) {
     const node = pick(pool), target = pick([root, ...pool]), n = rand(1000);
-    switch (rand(10)) {
+    switch (rand(14)) {
       case 0: case 1: { const el = document.createElement(pick(['div','p','span','b','i'])); if (rand(2)) el.id = 'n' + n; if (rand(2)) el.textContent = 't' + n; pool.push(el); target.appendChild(el); break; }
       case 2: case 3: if (!node.contains(target)) target.insertBefore(node, pick([null, ...target.childNodes])); break;
       case 4: node.remove(); break;
@@ -155,6 +155,10 @@ const CHANGE: &str = "const root = document.getElementById('root'), before = sha
       case 6: if (rand(3)) node.setAttribute('data-n', n); else node.removeAttribute('data-n'); break;
       case 7: node.innerHTML = '<u>h' + n + '</u>' + (rand(2) ? 'x' : '<s></s>'); if (rand(2)) pool.push(node.firstChild); break;
       case 8: node.append('a' + n, 'b'); break;
+      case 10: node.className = 'item' + n; node.id = 'n' + n; break;
+      case 11: if (node.parentNode) node.replaceWith(node); break;
+      case 12: if (!node.contains(target)) target.replaceChildren(node,node); break;
+      case 13: node.style.setProperty('--Size', n+'px'); break;
       case 9: node.style.width = n + 'px'; if (rand(2)) node.style.height = '2px'; break;
     }
   }
@@ -270,6 +274,16 @@ fn classic_scripts_run_in_sloppy_mode_and_modules_stay_strict() {
     assert_eq!(
         turns(&mut site.1, &["return [counter, loose, window.counter]"]),
         json!([1, true, 1])
+    );
+    let (_site, strict) = Site::open(
+        "directive",
+        &[("index.html", "<script>'use strict'; counter = 1</script>")],
+    );
+    assert!(
+        strict["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("counter")),
+        "{strict}"
     );
     let (_site, opened) = Site::open(
         "strict",
@@ -464,13 +478,24 @@ fn a_title_set_with_a_head_change_is_kept() {
 
 #[test]
 fn descendant_selectors_try_every_ancestor() {
-    let mut e = page_with("<style>.x > div p{width:55px} .x > div > div + section i{width:9px;display:block}</style><div class=x><div><div><p id=p>t</p></div><section><b><i id=i>i</i></b></section></div></div>");
-    let read = "const w = id => document.getElementById(id).getBoundingClientRect().width;
-      return [document.querySelectorAll('.x > div p').length, document.querySelector('.x > div > div + section i')?.id, w('p'), w('i')]";
-    assert_eq!(turns(&mut e, &[read]), json!([1, "i", 55, 9]));
-    // The same once the script has changed the page in this turn.
-    let changed = format!("document.body.appendChild(document.createElement('u')); {read}");
-    assert_eq!(turns(&mut e, &[&changed]), json!([1, "i", 55, 9]));
+    for depth in 1..=8 {
+        let nested = format!(
+            "{}<p id=p>t</p>{}",
+            "<div>".repeat(depth),
+            "</div>".repeat(depth)
+        );
+        let mut e = page_with(&format!("<style>.x > div p{{width:55px}} .x > div > div + section i{{width:9px;display:block}}</style><div class=x><div>{nested}<section><b><i id=i>i</i></b></section></div></div>"));
+        let read = "const w = id => document.getElementById(id).getBoundingClientRect().width;
+          return [document.querySelectorAll('.x > div p').length, document.querySelector('.x > div > div + section i')?.id, w('p'), w('i')]";
+        let changed = format!("document.body.appendChild(document.createElement('u')); {read}");
+        for script in [read, &changed, read] {
+            assert_eq!(
+                turns(&mut e, &[script]),
+                json!([1, "i", 55, 9]),
+                "depth {depth}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -489,25 +514,29 @@ fn a_font_split_by_script_loads_its_latin_file() {
       @font-face{font-family:'Split';src:url(latin-ext.ttf);unicode-range:U+0100-02BA,U+02BD-02C5,U+1E00-1E9F}
       @font-face{font-family:'Split';src:url(latin.ttf);unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-206F}
       p{font-family:Split}";
-    std::fs::write(site.0.join("fonts.css"), css).unwrap();
     std::fs::write(
         site.0.join("index.html"),
         "<link rel=stylesheet href=fonts.css><p>text</p>",
     )
     .unwrap();
-    let root = site.0.clone();
-    let opened = site.1.call(
-        "preview_open",
-        &json!({"url":"kit://app/index.html","root":root,"clock":"manual"}),
-    );
-    assert!(opened["error"].is_null(), "{opened}");
     let latin = std::fs::read(site.0.join("latin.ttf")).unwrap();
-    let font = &site.1.tabs["default"].dom.fonts["split"];
-    assert!(
-        font.bytes[..] == latin[..],
-        "loaded {} bytes",
-        font.bytes.len()
-    );
+    let mut rules: Vec<_> = css.lines().collect();
+    for _ in 0..3 {
+        std::fs::write(site.0.join("fonts.css"), rules.join("\n")).unwrap();
+        let opened = site.1.call(
+            "preview_open",
+            &json!({"url":"kit://app/index.html","root":site.0,"clock":"manual"}),
+        );
+        assert!(opened["error"].is_null(), "{opened}");
+        let font = &site.1.tabs["default"].dom.fonts["split"];
+        assert!(
+            font.bytes[..] == latin[..],
+            "loaded {} bytes",
+            font.bytes.len()
+        );
+        site.1.call("preview_close", &json!({}));
+        rules[..3].rotate_left(1);
+    }
 }
 
 #[test]
@@ -563,4 +592,194 @@ fn text_a_script_puts_straight_into_a_table_row_is_laid_out() {
         "const r = document.getElementById('r'); r.append('loose'); r.prepend('first'); return 1";
     let read = "return document.getElementById('r').childNodes.length";
     assert_eq!(turns(&mut e, &[loose, read]), json!(4));
+}
+
+#[test]
+fn textarea_typing_appends_and_replays() {
+    for mask in 0..8 {
+        let mut e = page_with("<textarea id=q>start</textarea>");
+        let mut expected = String::from("start");
+        for (i, text) in [" café", "\n東京", "<b>&"].iter().enumerate() {
+            let clear = mask & (1 << i) != 0;
+            if clear {
+                expected.clear();
+            }
+            expected.push_str(text);
+            let action = json!({"action":"type","locator":"#q","text":text,"clear":clear});
+            assert_eq!(e.call("preview_act", &action)["value"], true);
+        }
+        assert_eq!(
+            e.call("tab_fork", &json!({"newTabId":"copy"}))["forkedFrom"],
+            "default"
+        );
+        for tab in ["default", "copy"] {
+            let r = e.call(
+                "preview_evaluate",
+                &json!({"expression":"document.querySelector('#q').value","tabId":tab}),
+            );
+            assert_eq!(r["value"], expected, "{mask}: {tab}");
+        }
+    }
+}
+
+#[test]
+fn idle_tab_frame_survives_history_eviction() {
+    let mut e = page_with("<p>Still here</p>");
+    let old = e.call("scene_query", &json!({}))["sceneId"].clone();
+    e.call(
+        "preview_open",
+        &json!({"tabId":"idle","url":"about:blank","clock":"manual"}),
+    );
+    let id = e.call("scene_query", &json!({"tabId":"idle"}))["sceneId"].clone();
+    for _ in 0..=MAX_SCENES {
+        assert!(step(&mut e, 1.)["error"].is_null());
+        assert!(e.scenes.len() <= MAX_SCENES);
+        assert!(e.frame(id.as_str().unwrap()).is_some());
+    }
+    let diff = json!({"fromSceneId":id,"toSceneId":id});
+    assert_eq!(e.call("scene_diff", &diff)["changed"], false);
+    assert!(e.call("scene_render", &json!({"sceneId":old}))["error"].is_string());
+    e.call("preview_close", &json!({"tabId":"idle"}));
+    assert!(e.call("scene_diff", &diff)["error"].is_string());
+}
+
+#[test]
+fn body_load_without_script_and_frame_cancellation() {
+    let (mut site, opened) = Site::open(
+        "body-load",
+        &[("index.html", r#"<body onload="document.title='ready'">"#)],
+    );
+    assert!(opened["error"].is_null(), "{opened}");
+    let e = &mut site.1;
+    assert_eq!(turns(e, &["return document.title"]), "ready");
+    turns(
+        e,
+        &["requestAnimationFrame(() => {
+        cancelAnimationFrame(other);
+        requestAnimationFrame(() => document.title = 'next');
+    });
+    const other = requestAnimationFrame(() => document.title = 'cancelled')"],
+    );
+    step(e, 16.);
+    assert_eq!(turns(e, &["return document.title"]), "ready");
+    step(e, 16.);
+    assert_eq!(turns(e, &["return document.title"]), "next");
+}
+
+#[test]
+fn custom_properties_keep_their_case_across_turns() {
+    let mut e = page_with("<div id=q style='--a:12px;width:var(--A,10px);height:var(--a)'></div>");
+    let size =
+        "const r=document.querySelector('#q').getBoundingClientRect(); return [r.width,r.height]";
+    assert_eq!(
+        turns(
+            &mut e,
+            &[
+                "document.querySelector('#q').style.setProperty('--A','47px')",
+                size
+            ]
+        ),
+        json!([47, 12])
+    );
+    assert_eq!(
+        turns(
+            &mut e,
+            &[
+                "document.querySelector('#q').style.removeProperty('--A')",
+                size
+            ]
+        ),
+        json!([10, 12])
+    );
+}
+
+#[test]
+fn password_values_stay_out_of_snapshots_and_queries() {
+    for kind in ["PASSWORD", "Password", "password"] {
+        let mut e = page_with(&format!("<input type={kind} value='private-text'>"));
+        for secret in ["private-text", "new-secret-東京", "longer-secret-1234"] {
+            let write = format!("document.querySelector('input').value={}", json!(secret));
+            assert_eq!(
+                turns(
+                    &mut e,
+                    &[&write, "return document.querySelector('input').value"]
+                ),
+                secret
+            );
+            for tool in ["preview_snapshot", "scene_query"] {
+                assert!(
+                    !e.call(tool, &json!({})).to_string().contains(secret),
+                    "{tool}: {kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn split_clock_steps_preserve_timer_order_on_replay() {
+    for seed in 0..12 {
+        let mut e = page_with("<p></p>");
+        let mut due = vec![];
+        for i in 0..8 {
+            due.push(((seed + i * i) % 5, i));
+        }
+        let delays: Vec<_> = due.iter().map(|(d, _)| *d as f64 / 8.).collect();
+        turns(
+            &mut e,
+            &[&format!(
+                "globalThis.fired = [];
+            const timers = {}.map((d,i)=>setTimeout(n=>fired.push(n),d,i));
+            clearTimeout(timers[{}]);",
+                json!(delays),
+                seed % 8
+            )],
+        );
+        assert_eq!(
+            e.call("tab_fork", &json!({"newTabId":"split"}))["forkedFrom"],
+            "default"
+        );
+        let cut = (seed % 9) as f64 / 8.;
+        for delta in [cut, 1. - cut] {
+            let r = e.call(
+                "clock_step",
+                &json!({"tabId":"split","mode":"manual","deltaMs":delta}),
+            );
+            assert!(r["error"].is_null(), "{seed}: {r}");
+        }
+        assert_eq!(step(&mut e, 1.)["timersFired"], 7);
+        due.sort();
+        let order: Vec<_> = due
+            .into_iter()
+            .map(|(_, i)| i)
+            .filter(|i| *i != seed % 8)
+            .collect();
+        for tab in ["default", "split"] {
+            let r = e.call(
+                "preview_evaluate",
+                &json!({"tabId":tab,"expression":"fired"}),
+            );
+            assert_eq!(r["value"], json!(order), "{seed}: {tab}");
+        }
+    }
+}
+
+#[test]
+fn each_equal_deadline_timer_gets_a_microtask_checkpoint() {
+    for time in [0., 0.125, 1., 25.] {
+        let mut e = page_with("<p></p>");
+        turns(
+            &mut e,
+            &[&format!(
+                "globalThis.log=[];
+            setTimeout(()=>Promise.resolve().then(()=>log.push('microtask')),{time});
+            setTimeout(()=>log.push('second'),{time});"
+            )],
+        );
+        assert_eq!(step(&mut e, time)["timersFired"], 2);
+        assert_eq!(
+            turns(&mut e, &["return log"]),
+            json!(["microtask", "second"])
+        );
+    }
 }

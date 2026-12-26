@@ -14,6 +14,37 @@ const MODULE_INIT_BUDGET: Duration = Duration::from_millis(500);
 #[cfg(feature = "quickjs")]
 mod modules;
 
+#[cfg(all(feature = "javascriptcore", target_os = "macos"))]
+mod jsc;
+#[cfg(all(feature = "javascriptcore", target_os = "macos"))]
+pub use jsc::javascriptcore;
+
+#[cfg(feature = "quickjs")]
+fn parse_output(json_str: &str) -> Result<JsEvalOutput, String> {
+    if json_str.len() > 4 * 1024 * 1024 {
+        return Err("JavaScript output exceeds 4 MiB".into());
+    }
+    let parsed: Value = serde_json::from_str(json_str).map_err(|e| format!("js json: {e}"))?;
+    Ok(JsEvalOutput {
+        next_timer_ms: parsed.get("next_timer_ms").and_then(Value::as_f64),
+        value: parsed.get("value").cloned().unwrap_or(Value::Null),
+        ops: parsed
+            .get("ops")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        console: parsed
+            .get("console")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        timers_fired: parsed
+            .get("timers_fired")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
+    })
+}
+
 /// The value of an eval whose promise is still pending once microtasks drain.
 pub const PENDING_PROMISE: &str = r#"{"promise":"pending"}"#;
 
@@ -37,6 +68,9 @@ pub type LoadModule = Box<dyn Fn(&str, &str) -> Result<(String, String), String>
 
 pub trait JsEngine {
     fn uses_os_random(&self) -> bool;
+    fn supports_modules(&self) -> bool {
+        true
+    }
     fn bind_module_loader(&mut self, load: LoadModule) -> Result<(), String>;
     fn module(&mut self, url: &str, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String>;
     fn bind_selector(&mut self, select: SelectNodes) -> Result<(), String>;
@@ -77,11 +111,48 @@ pub struct QuickJsEngine {
 struct Budget {
     interrupt: Cell<Instant>,
     hard_stop: Cell<Instant>,
+    boot_cpu_stop: Cell<Option<Duration>>,
 }
 
 #[cfg(feature = "quickjs")]
 impl Budget {
+    fn thread_cpu() -> Option<Duration> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let mut time = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // The OS fills a writable timespec for the thread running this VM.
+            if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+                return Some(Duration::new(time.tv_sec as u64, time.tv_nsec as u32));
+            }
+        }
+        None
+    }
+
+    // Consult the CPU clock only when the wall deadline expires. A background
+    // thread can be descheduled during startup, but the graph still has a hard stop.
+    fn expired(&self) -> bool {
+        let now = Instant::now();
+        if now < self.interrupt.get() {
+            return false;
+        }
+        if now < self.hard_stop.get() {
+            if let Some(left) = self
+                .boot_cpu_stop
+                .get()
+                .and_then(|stop| stop.checked_sub(Self::thread_cpu()?))
+            {
+                self.interrupt.set((now + left).min(self.hard_stop.get()));
+                return left.is_zero();
+            }
+        }
+        true
+    }
+
     fn start(&self, module: bool) {
+        self.boot_cpu_stop.set(None);
         let stop = Instant::now()
             + if module {
                 Duration::from_secs(2)
@@ -98,7 +169,15 @@ impl Budget {
         let start = Instant::now();
         let stop = self.hard_stop.get();
         let deadline = self.interrupt.replace(stop);
+        let cpu = self.boot_cpu_stop.take();
+        let before = cpu.and_then(|_| Self::thread_cpu());
         let result = load();
+        self.boot_cpu_stop.set(cpu.map(|limit| {
+            let spent = before
+                .zip(Self::thread_cpu())
+                .map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
+            limit + spent
+        }));
         self.interrupt.set((deadline + start.elapsed()).min(stop));
         result
     }
@@ -349,11 +428,10 @@ impl QuickJsEngine {
         let budget = Rc::new(Budget {
             interrupt: Cell::new(Instant::now()),
             hard_stop: Cell::new(Instant::now()),
+            boot_cpu_stop: Cell::new(None),
         });
         let timer = budget.clone();
-        rt.set_interrupt_handler(Some(Box::new(move || {
-            Instant::now() >= timer.interrupt.get()
-        })));
+        rt.set_interrupt_handler(Some(Box::new(move || timer.expired())));
         Ok(Self {
             rt,
             ctx,
@@ -365,29 +443,27 @@ impl QuickJsEngine {
         })
     }
 
-    fn run_drain(&self, script: &str, tick: bool) -> Result<JsEvalOutput, String> {
-        self.execute(script, tick, None)
-    }
-
     fn execute(
         &self,
         script: &str,
+        clock_ms: f64,
         tick: bool,
-        module: Option<(&str, f64)>,
+        module: Option<&str>,
     ) -> Result<JsEvalOutput, String> {
         let boot = self.rooted
             && !self.started_modules
-            && module.is_some_and(|(url, _)| url.starts_with("kit://app/"));
+            && module.is_some_and(|url| url.starts_with("kit://app/"));
         let execution = if boot { MODULE_INIT_BUDGET } else { JS_BUDGET };
         self.budget.start(module.is_some());
         let result = self.ctx.with(|c| {
             let js_error = |error| describe_error(&c, error);
             c.eval::<(), _>("globalThis.__dormerBegin()")
                 .map_err(js_error)?;
-            let value: rquickjs::Value = if let Some((url, clock)) = module {
-                c.globals()
-                    .set("__dormerClockMs", clock)
-                    .map_err(js_error)?;
+            // Keep the directive prologue of classic scripts at byte zero.
+            c.globals()
+                .set("__dormerClockMs", clock_ms)
+                .map_err(js_error)?;
+            let value: rquickjs::Value = if let Some(url) = module {
                 let entry = modules::declare(&c, url, script).map_err(js_error)?;
                 if Instant::now() >= self.budget.hard_stop.get() {
                     return Err("Module compilation timed out".into());
@@ -396,6 +472,11 @@ impl QuickJsEngine {
                 self.budget
                     .interrupt
                     .set((Instant::now() + execution).min(self.budget.hard_stop.get()));
+                if boot {
+                    self.budget
+                        .boot_cpu_stop
+                        .set(Budget::thread_cpu().map(|time| time + execution));
+                }
                 entry.eval().map_err(js_error)?.1.into_value()
             } else {
                 // Classic scripts are not strict unless they say so. Modules always are.
@@ -423,29 +504,7 @@ impl QuickJsEngine {
                 drain.call((value, 0))
             }
             .map_err(js_error)?;
-            if json_str.len() > 4 * 1024 * 1024 {
-                return Err("JavaScript output exceeds 4 MiB".into());
-            }
-            let parsed: Value =
-                serde_json::from_str(&json_str).map_err(|e| format!("js json: {e}"))?;
-            Ok(JsEvalOutput {
-                next_timer_ms: parsed.get("next_timer_ms").and_then(Value::as_f64),
-                value: parsed.get("value").cloned().unwrap_or(Value::Null),
-                ops: parsed
-                    .get("ops")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                console: parsed
-                    .get("console")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                timers_fired: parsed
-                    .get("timers_fired")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as usize,
-            })
+            parse_output(&json_str)
         });
         if module.is_some() && Instant::now() >= self.budget.hard_stop.get() {
             return Err("Module graph exceeded 2 seconds".into());
@@ -459,7 +518,7 @@ impl QuickJsEngine {
                     "QuickJS out of memory ({} MiB heap limit)",
                     heap.malloc_limit / (1024 * 1024)
                 )
-            } else if Instant::now() >= self.budget.interrupt.get() {
+            } else if self.budget.expired() {
                 format!(
                     "QuickJS execution exceeded {} ms ({error})",
                     execution.as_millis()
@@ -500,7 +559,7 @@ impl JsEngine for QuickJsEngine {
         if self.rooted && url.starts_with("kit://app/") {
             self.rt.set_memory_limit(64 * 1024 * 1024);
         }
-        let result = self.execute(code, false, Some((url, clock_ms)));
+        let result = self.execute(code, clock_ms, false, Some(url));
         self.rt.run_gc();
         self.started_modules = true;
         result
@@ -534,10 +593,7 @@ impl JsEngine for QuickJsEngine {
     }
 
     fn script(&mut self, source: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(
-            &format!("globalThis.__dormerClockMs = {clock_ms};\n{source}\n;void 0"),
-            false,
-        )
+        self.execute(&format!("{source}\n;void 0"), clock_ms, false, None)
     }
 
     fn seed_document(
@@ -570,19 +626,20 @@ impl JsEngine for QuickJsEngine {
     }
 
     fn eval(&mut self, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        let code = serde_json::to_string(code).map_err(|e| e.to_string())?;
-        self.run_drain(
-            &format!("globalThis.__dormerClockMs = {clock_ms}; __dormerEval({code})"),
+        self.execute(
+            &format!("__dormerEval({})", json!(code)),
+            clock_ms,
             false,
+            None,
         )
     }
 
     fn tick(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__dormerTick({clock_ms})"), true)
+        self.execute("__dormerTick(__dormerClockMs)", clock_ms, true, None)
     }
 
     fn tick_timers(&mut self, clock_ms: f64) -> Result<JsEvalOutput, String> {
-        self.run_drain(&format!("globalThis.__dormerTick({clock_ms}, false)"), true)
+        self.execute("__dormerTick(__dormerClockMs, false)", clock_ms, true, None)
     }
 
     fn dispatch_event(
@@ -592,13 +649,11 @@ impl JsEngine for QuickJsEngine {
         detail: &Value,
         clock_ms: f64,
     ) -> Result<JsEvalOutput, String> {
-        let k = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
-        let ev = serde_json::to_string(event_type).unwrap_or_else(|_| "\"\"".into());
-        let d = serde_json::to_string(detail).unwrap_or_else(|_| "{}".into());
         let code = format!(
-            "globalThis.__dormerClockMs = {clock_ms}; globalThis.__dormerDispatch({k}, {ev}, {d}); true"
+            "__dormerDispatch(...{}); true",
+            json!([key, event_type, detail])
         );
-        self.run_drain(&code, false)
+        self.execute(&code, clock_ms, false, None)
     }
 }
 
@@ -776,6 +831,25 @@ mod tests {
             js.eval("timeout.reason.name", 50.0).unwrap().value,
             "TimeoutError"
         );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn rooted_graph_does_not_spend_script_cpu_on_blocked_time() {
+        let mut js = make_engine().unwrap();
+        js.bind_module_loader(Box::new(|_, _| Err("No imports".into())))
+            .unwrap();
+        js.bind_text(Box::new(|_| {
+            std::thread::sleep(MODULE_INIT_BUDGET + Duration::from_millis(25));
+            Some("ready".into())
+        }))
+        .unwrap();
+        js.module(
+            "kit://app/main.js",
+            "__dormerText(0); for(let i=0; i<50000; i++) {}",
+            0.0,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -966,7 +1040,7 @@ mod tests {
         // A due time parsed one bit low never fires, and a live tab then stalls.
         let mut js = make_engine().unwrap();
         for i in 0..2000 {
-            let now = 1.7982e12 + i as f64 * 1234.567_89; // 17 digits, like a wall clock
+            let now = 1.7982e12 + i as f64 * 1_234.567_89; // 17 digits, like a wall clock
             let due = js
                 .eval("setTimeout(() => {}, 10); 0", now)
                 .unwrap()
@@ -1064,12 +1138,24 @@ mod tests {
             .eval(
                 "(() => {
             const usd = new Intl.NumberFormat('en-US',{style:'currency', currency:'USD'});
-            return [usd.format(1005.005), usd.format(-6), Intl.NumberFormat().format(123456.78)];
+            return [usd.format(1005.005), usd.format(-6), Intl.NumberFormat().format(123456.78),
+                (18420).toLocaleString('en-US'), (18420).toLocaleString('en', {useGrouping:false}),
+                (9007199254740993n).toLocaleString()];
         })()",
                 0.0,
             )
             .unwrap();
-        assert_eq!(result.value, json!(["$1,005.01", "-$6.00", "123,456.78"]));
+        assert_eq!(
+            result.value,
+            json!([
+                "$1,005.01",
+                "-$6.00",
+                "123,456.78",
+                "18,420",
+                "18420",
+                "9,007,199,254,740,993"
+            ])
+        );
         assert!(js.eval("new Intl.NumberFormat('fr')", 0.0).is_err());
     }
 
@@ -1139,6 +1225,23 @@ mod tests {
                 "Thu Jan 01 1970 01:00:00 GMT+0000"
             ])
         );
+    }
+
+    #[test]
+    fn local_calendar_matches_utc_across_month_and_dst_boundaries() {
+        let mut js = make_engine().unwrap();
+        for year in [1969, 2000, 2024, 2026, 2100] {
+            let source = format!("(() => {{
+                for(let month=0;month<12;month++) for(const day of [0,1,8,25,31]) {{
+                    const t=Date.UTC({year},month,day,1,30);
+                    const d=new Date(t);
+                    if (d.getTimezoneOffset()!==0 || d.getDate()!==d.getUTCDate() ||
+                        d.getHours()!==d.getUTCHours() || Date.parse(d.toISOString().slice(0,-1))!==t) return false;
+                }}
+                return true;
+            }})()");
+            assert_eq!(js.eval(&source, 0.).unwrap().value, true, "year {year}");
+        }
     }
 
     #[test]

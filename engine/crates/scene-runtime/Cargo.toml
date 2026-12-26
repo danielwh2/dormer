@@ -19,3 +19,9 @@ read-fonts = "0.41"
 
 [features]
 vello = ["scene-gpu/vello"]
+worker = ["scene-js/javascriptcore"]
+
+[[bin]]
+name = "dormer-worker"
+path = "src/worker.rs"
+required-features = ["worker"]

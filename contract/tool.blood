@@ -118,9 +118,11 @@ priv fn valid_for(tool_name: str, key: str, v: std.json.Cursor) -> bool fails { 
 }
 
 pub fn Tool.has_registered_keys(tool: Tool) -> bool {
+    let seen: Vec<str> = []
     for keys in [tool.required.clone(), tool.optional.clone()] {
         for key in keys {
-            if kind_for(tool.name, key) == "unknown" { return false }
+            if seen.contains(key) || kind_for(tool.name, key) == "unknown" { return false }
+            seen.push(key.clone())
         }
     }
     true

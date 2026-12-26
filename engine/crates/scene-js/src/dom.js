@@ -4,7 +4,7 @@
   globalThis.__dormerClockMs = 0;
   globalThis.__dormerSeq = 1;
   globalThis.__dormerTimers = [];
-  globalThis.__dormerRaf = [];
+  const frames = new Map();
   globalThis.__dormerNodes = [];
   globalThis.__dormerTitle = '';
 
@@ -121,6 +121,13 @@
     };
   }
   const months = 'January February March April May June July August September October November December'.split(' ');
+  // Both engines use Scene's locale rules, including prototype calls in page scripts.
+  for (const type of [Number, BigInt]) {
+    const valueOf = type.prototype.valueOf;
+    type.prototype.toLocaleString = function (locale, options) {
+      return new NumberFormat(locale, options).format(valueOf.call(this));
+    };
+  }
   NumberFormat.supportedLocalesOf = locales => getCanonicalLocales(locales).filter(locale => ['en','en-US'].includes(locale));
   const dateLocales = ['en', 'en-US', 'en-CA'];
   function DateTimeFormat(locale = 'en-US', options = {}) {
@@ -326,11 +333,11 @@
   };
   globalThis.requestAnimationFrame = (fn) => {
     const id = globalThis.__dormerSeq++;
-    globalThis.__dormerRaf.push({ id, fn });
+    frames.set(id, fn);
     return id;
   };
   globalThis.cancelAnimationFrame = (id) => {
-    globalThis.__dormerRaf = globalThis.__dormerRaf.filter(r => r.id !== id);
+    frames.delete(id);
   };
 
   function storage() {
@@ -640,7 +647,7 @@
     }
     replaceChild(child, old) {
       this.insertBefore(child, old);
-      return this.removeChild(old);
+      return child === old ? old : this.removeChild(old);
     }
     append(...nodes) { place(this, 'beforeend', nodes); }
     prepend(...nodes) { place(this, 'afterbegin', nodes); }
@@ -648,7 +655,7 @@
     after(...nodes) { place(this, 'afterend', nodes); }
     replaceWith(...nodes) {
       place(this, 'beforebegin', nodes);
-      this.remove();
+      if (!nodes.includes(this)) this.remove();
     }
     cloneNode(deep = false) {
       const copy = new this.constructor(this.nodeType === 3 ? this.data : this.localName, this.namespaceURI);
@@ -657,11 +664,16 @@
       return copy;
     }
     replaceChildren(...nodes) {
-      const addedNodes = nodes.flatMap(n => !(n instanceof Node) ? new Text(n) : n.nodeType === 11 ? n.childNodes : n);
-      if (addedNodes.some(n => n.contains(this))) throw Error('Invalid child');
+      if (nodes.some(n => n instanceof Node && n.contains(this))) throw Error('Invalid child');
+      // DOM arguments are moves. A repeated node occupies only its last position.
+      let addedNodes = nodes.map(n => n instanceof Node ? n : new Text(n));
+      if (addedNodes.length > 1 || addedNodes[0]?.nodeType === 11) {
+        const fragment = new DocumentFragment();
+        for (const child of addedNodes) fragment.appendChild(child);
+        addedNodes = fragment.childNodes;
+      } else if (addedNodes[0]?.parentNode !== this) addedNodes[0]?.remove();
       const removedNodes = deferred(this) ? [] : this.childNodes;
       for (const child of removedNodes) child.parentNode = null;
-      for (const child of addedNodes) child.remove();
       this.childNodes = addedNodes;
       for (const child of addedNodes) child.parentNode = this;
       mutation(this, 'childList', {addedNodes:[...addedNodes], removedNodes});
@@ -711,8 +723,10 @@
   function place(node, where, nodes) {
     const inside = where === 'afterbegin' || where === 'beforeend';
     const parent = inside ? node : node.parentNode;
-    const ref = {beforebegin:node, afterbegin:node.firstChild, beforeend:null, afterend:node.nextSibling}[where];
+    let ref = {beforebegin:node, afterbegin:node.firstChild, beforeend:null, afterend:node.nextSibling}[where];
     if (ref === undefined) throw new SyntaxError('Invalid position');
+    // Anchor at a sibling that will not itself be moved by this call.
+    while (ref && nodes.includes(ref)) ref = ref.nextSibling;
     for (const item of parent ? nodes : []) parent.insertBefore(item instanceof Node ? item : new Text(item), ref);
   }
   const cssName = prop => String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase());
@@ -1213,12 +1227,17 @@
       else t.at += ++t.level > 5 ? Math.max(4, t.interval) : t.interval;
       if (typeof t.fn === 'function') t.fn(...t.args);
       else new Function(String(t.fn))();
+      // Return to the engine for the microtask checkpoint between timer tasks.
+      if (!frame) break;
     }
     globalThis.__dormerClockMs = nowMs;
     nesting = 0;
-    for (const r of frame ? globalThis.__dormerRaf.splice(0) : []) {
+    for (const id of frame ? [...frames.keys()] : []) {
+      if (!frames.has(id)) continue;
+      const callback = frames.get(id);
+      frames.delete(id);
       fired++;
-      r.fn(nowMs);
+      callback(nowMs);
     }
     // Promise callbacks run after this returns. They continue the timers that just fired.
     nesting = deepest;

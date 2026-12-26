@@ -361,7 +361,10 @@ impl DomArena {
     }
 
     pub fn set_style_prop(&mut self, id: NodeId, prop: &str, value: &str) {
-        let property = prop.trim().to_ascii_lowercase();
+        let mut property = prop.trim().to_owned();
+        if !property.starts_with("--") {
+            property.make_ascii_lowercase();
+        }
         let mut style = String::new();
         for decl in crate::css::parse_declarations(self.attr(id, "style").unwrap_or("")) {
             if decl.property == property {
@@ -603,6 +606,13 @@ impl DomArena {
         }
     }
 
+    pub(crate) fn is_password(&self, id: NodeId) -> bool {
+        self.tag_name(id) == Some("input")
+            && self
+                .attr(id, "type")
+                .is_some_and(|t| t.eq_ignore_ascii_case("password"))
+    }
+
     pub fn serialize_html(&self, id: NodeId) -> String {
         let mut out = String::new();
         self.write_html(id, &mut out);
@@ -620,6 +630,9 @@ impl DomArena {
                 out.push('<');
                 out.push_str(tag);
                 for (k, v) in attrs {
+                    if k == "value" && self.is_password(id) {
+                        continue;
+                    }
                     out.push(' ');
                     out.push_str(k);
                     out.push_str("=\"");

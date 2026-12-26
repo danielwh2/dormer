@@ -20,8 +20,8 @@ article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac
 <h1>Runtime metrics</h1><main>''' + ''.join(f'<article>Sample {i}<br>{i*31%100}%</article>' for i in range(60)) + '</main>'
 
 
-def binding():
-    kit = c.CDLL(str(ROOT/'build/libdormer.dylib'))
+def binding(library=ROOT/'build/libdormer.dylib'):
+    kit = c.CDLL(str(library))
     assert kit.blood_thread_enter() == 0
     kit.blood_thread_leave.restype = None
     atexit.register(kit.blood_thread_leave)
@@ -30,7 +30,7 @@ def binding():
     kit.dormer_call.restype = kit.dormer_read.restype = c.c_uint64
     buf = c.create_string_buffer(65536)
 
-    def call(name, **args):
+    def call(name, *, fail=False, **args):
         op, body = name.encode(), json.dumps(args).encode()
         n = kit.dormer_call(op, len(op), body, len(body), buf, len(buf))
         assert n, name
@@ -39,7 +39,7 @@ def binding():
             out = c.create_string_buffer(n)
             assert kit.dormer_read(out, n) == n
         result = json.loads(out[:n])
-        assert 'error' not in result, (name, result)
+        assert ('error' in result) == fail, (name, result)
         return result
     return call
 
