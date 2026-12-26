@@ -376,6 +376,25 @@ def media(call, tmp, clip):
         run('ffmpeg','-v','error','-i',str(full),'-c:v','flv',str(flv))
         run('ffmpeg','-v','error','-i',str(full),'-c','copy',
             '-movflags','+frag_keyframe+empty_moov+global_sidx+default_base_moof',str(fragmented))
+        # The edit shifts packet times back half a second but leaves the segment index unchanged.
+        indexed = tmp/'indexed.mp4'
+        run('ffmpeg','-v','error','-ss','1.5','-i',str(full),'-c','copy',
+            '-movflags','+frag_keyframe+delay_moov+global_sidx+default_base_moof',str(indexed))
+        # FLV carries no packet duration for the two-second hold on the last frame.
+        hold, rounded = tmp/'hold.flv', tmp/'rounded.flv'
+        run('ffmpeg','-v','error','-i',str(full),'-vf',r'select=lt(n\,30)+eq(n\,60)',
+            '-fps_mode','vfr','-c:v','libx264','-bf','0','-bsf:v',
+            r'setts=duration=if(eq(N\,30)\,DURATION*20\,DURATION)',str(tmp/'hold.mp4'))
+        run('ffmpeg','-v','error','-i',str(tmp/'hold.mp4'),'-c','copy',str(hold))
+        # With no byte count, accept a complete file despite a rounded duration.
+        data = bytearray(flv.read_bytes().replace(b'filesize\0',b'reserved\0',1))
+        struct.pack_into('>d',data,data.index(b'duration\0')+9,10.02)
+        rounded.write_bytes(data)
+        broken = tmp/'broken.flv'
+        broken.write_bytes(data[:-1])
+        output = tmp/'incomplete.mp4'
+        call('media_transcode',path=str(broken),output=str(output),codec='h264',fail=True)
+        assert not output.exists()
         # MP3 delay leaves an empty video slot after the first AVI frame.
         avi = tmp/'skip.avi'
         run('ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=96x64:r=25:d=2',
@@ -388,7 +407,6 @@ def media(call, tmp, clip):
                 # Drop whole fragments so only the global index reveals the missing tail.
                 end = data.rindex(b'moof',0,end)-4
             short.write_bytes(data[:end])
-            output = tmp/'incomplete.mp4'
             call('media_transcode',path=str(short),output=str(output),codec='h264',fail=True)
             assert not output.exists()
         # An edit list hides the first second of a four-second GOP.
@@ -431,6 +449,7 @@ def media(call, tmp, clip):
         resize.write_bytes(transport.read_bytes()+small.read_bytes())
         for source, frames, start, duration, audio in [
             (avi,50,0,2.04,2.04), (early,30,0,3,None), (flv,100,0,10,None), (fragmented,100,0,10,None),
+            (indexed,90,0,8.5,None), (hold,31,0,6.1,None), (rounded,100,0,10,None),
             (trimmed,90,0,3,None), (longer,20,0,2,4), (late,20,1,2,2), (cut,90,.8,9,None),
             (gap,69,0,10,None), (sparse,11,0,10,None), (audio_gap,150,0,15,15), (resize,120,0,12,None)
         ]:

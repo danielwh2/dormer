@@ -142,6 +142,9 @@ static int VideoOpen(const char *path, Video *video, const char **reason) {
     memset(video, 0, sizeof *video);
     video->video_index = video->audio_index = -1;
     if (avformat_open_input(&video->format, path, NULL, NULL) < 0) { *reason = "Cannot open media"; return 0; }
+    // Expose onMetaData.filesize when the FLV demuxer reads the first tags.
+    if (av_match_name("flv", video->format->iformat->name))
+        av_opt_set_int(video->format, "flv_full_metadata", 1, AV_OPT_SEARCH_CHILDREN);
     if (avformat_find_stream_info(video->format, NULL) < 0) { *reason = "Cannot load tracks"; VideoClose(video); return 0; }
     video->video_index = av_find_best_stream(video->format, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
     if (video->video_index < 0) { *reason = "Missing or protected video track"; VideoClose(video); return 0; }
@@ -672,6 +675,26 @@ static int FlushEncoder(Sink *sink, AVCodecContext *encoder) {
     return 1;
 }
 
+// FLV has no final frame duration. A byte count can reveal missing whole tags,
+// and PreviousTagSize points back to the last tag's 11-byte header.
+static int FlvTruncated(AVFormatContext *input) {
+    AVIOContext *io = input->pb;
+    if (!io || !(io->seekable & AVIO_SEEKABLE_NORMAL)) return 0;
+    int64_t size = avio_size(io);
+    if (size < 0) return 0;
+    const AVDictionaryEntry *entry = av_dict_get(input->metadata, "filesize", NULL, 0);
+    if (entry) {
+        char *end;
+        errno = 0;
+        int64_t declared = g_ascii_strtoll(entry->value, &end, 10);
+        if (!errno && !*end && declared > size) return 1;
+    }
+    if (size < 15 || avio_seek(io, size - 4, SEEK_SET) < 0) return 1;
+    int64_t tag = avio_rb32(io);
+    if (tag < 11 || tag > size - 4 || avio_seek(io, size - 4 - tag + 1, SEEK_SET) < 0) return 1;
+    return avio_rb24(io) + 11 != tag || avio_feof(io);
+}
+
 static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char *temp,
                           const char *codecName, int64_t bitrate, int vaapi, char **outReason) {
     AVFormatContext *input = video->format;
@@ -789,7 +812,6 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     int avi = av_match_name("avi", format);
     int mov = av_match_name("mov", format);
     int matroska = av_match_name("matroska", format);
-    int flv = av_match_name("flv", format);
     for (;;) {
         int read = av_read_frame(input, packet);
         if (read < 0) {
@@ -814,12 +836,9 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (adec && !EncodeAudio(&sink, NULL, astream->time_base)) goto failed;
             break;
         }
-        if ((matroska || flv || (mov && packet->stream_index == video->video_index)) && packet->pts != AV_NOPTS_VALUE) {
+        if ((matroska || (mov && packet->stream_index == video->video_index)) && packet->pts != AV_NOPTS_VALUE) {
             AVStream *stream = input->streams[packet->stream_index];
-            double end = ((double)packet->pts + packet->duration) * av_q2d(stream->time_base);
-            // FLV1 packets can lack a duration even when the header gives a frame rate.
-            if (flv && stream == vstream && !packet->duration && video->fps > 0) end += 1 / video->fps;
-            packet_end = fmax(packet_end, end);
+            packet_end = fmax(packet_end, ((double)packet->pts + packet->duration) * av_q2d(stream->time_base));
         }
         if (packet->stream_index == video->video_index) {
             // AVI counts empty slots in its header. The demuxer skips them but advances DTS.
@@ -861,10 +880,15 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     // sample count, so also check the duration declared by a global segment index.
     int64_t expected = mov ? avformat_index_get_entries_count(vstream) : vstream->nb_frames;
     double declared_end = 0;
-    if (mov && expected > vstream->nb_frames) declared_end = vstream->duration * av_q2d(vtime);
-    // Matroska and FLV declare the end of the longest track. Transport stream durations are estimates.
-    if (matroska || flv) declared_end = input->duration / (double)AV_TIME_BASE;
+    if (mov && expected > vstream->nb_frames && vstream->duration > 0) {
+        // A leading edit can move packet timestamps before zero without shortening the index.
+        int64_t start = vstream->start_time == AV_NOPTS_VALUE ? 0 : FFMIN(0, vstream->start_time);
+        declared_end = (start + vstream->duration) * av_q2d(vtime);
+    }
+    // Matroska declares the end of the longest track. Transport stream durations are estimates.
+    if (matroska) declared_end = input->duration / (double)AV_TIME_BASE;
     if (sink.vpts == AV_NOPTS_VALUE || video_slots < expected ||
+        (av_match_name("flv", format) && FlvTruncated(input)) ||
         packet_end + (matroska ? 0.5 : 0.001) < declared_end) {
         reason = g_strdup("Video ended before its declared length");
         goto failed;
