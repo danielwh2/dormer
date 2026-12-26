@@ -16,6 +16,7 @@ kernel:
 	mkdir -p runtime/build
 	xcrun strip -S -x -o runtime/build/libdormer_scene.a engine/target/release/libdormer_scene.a
 check:
+	python3 -B tests/source.py
 	$(BLOOD) check
 	$(BLOOD) lint
 .PHONY: worker test-worker

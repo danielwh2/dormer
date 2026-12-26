@@ -13,11 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="#architecture">Architecture</a> ·
   <a href="#how-the-api-works">API</a> ·
   <a href="#m4-pro-benchmarks">Benchmarks</a> ·
-  <a href="sdk/README.md">SDK Guide</a> ·
-  <a href="INTEGRATION.md">Host Integration</a>
+  <a href="sdk/README.md">SDK Guide</a>
 </p>
 
 ---
@@ -26,36 +24,6 @@
 > **Dormer is in early alpha.** It will keep getting better, but expect bugs and breaking changes for now. If something goes wrong, please [open an issue](../../issues).
 
 Use WebKit for remote sites and embedded web views. Use the experimental Rust Scene backend for trusted local HTML that needs a controllable clock, replayable forks or layout inspection without a screenshot. Both use the same Blood contracts and ship in the SDK.
-
-## Architecture
-
-Blood validates requests and routes them through the native host. Scene builds an immutable frame and draws it only when pixels are requested. The default macOS renderer uses Core Graphics and CoreText. An opt-in Vello backend uses Metal. Linux headless Rust builds use tiny-skia, HarfRust and Skrifa.
-
-```mermaid
-flowchart LR
-  subgraph Core["Blood Core (Schemas · Validation · JSON-RPC)"]
-    R["Capability Registry"]
-    R --> W["web (20 tools)"]
-    R --> M["media (4 tools)"]
-    R --> F["scene (6 tools)"]
-    F & W --> Rust["Rust Scene kernel"]
-  end
-
-  subgraph Native["Native Apple Frameworks (macOS 14+)"]
-    W --> WK["WKWebView · NSEvent · Downloads"]
-    Rust --> CG["Core Graphics or Vello · IOSurface"]
-    CG --> AV
-    M --> AV["AVFoundation · VideoToolbox · ImageIO"]
-  end
-
-  subgraph Surfaces["5 Embeddable Surfaces (dist/Dormer)"]
-    WK & CG & AV --> S1["SwiftPM XCFramework (AppKit · SwiftUI)"]
-    WK & CG & AV --> S2["C ABI · Rust · GPUI NativeView"]
-    WK & CG & AV --> S3["Node-API · TypeScript · Effect"]
-    WK & CG & AV --> S4["Python 3.9+ · CLI · JSONL Session"]
-    WK & CG & AV --> S5["stdio MCP Server"]
-  end
-```
 
 ## Capabilities
 
@@ -68,76 +36,11 @@ flowchart LR
 
 ## How the API works
 
-The catalog has 30 tools. The six Scene tools use version 3 metadata. The C ABI and tagged JSON lines remain at version 2.
-
-**TypeScript / Node (async parallel background tabs)**
-
-```ts
-import { Session } from './lib/index.mjs';
-
-const kit = new Session();
-try {
-  await kit.call('preview_open', { url: 'https://example.org/', offscreen: true, safari: true });
-  const shot = await kit.call('preview_snapshot', { marks: true });
-  await kit.call('preview_act', { action: 'click', locator: shot.interactiveElements[0].locator });
-} finally {
-  await kit.close();
-}
-```
-
-**Swift (AppKit / SwiftUI embedded view)**
-
-```swift
-import Dormer
-
-let tab = try BrowserTab(url: url, lockOrigin: true)
-try tab.attach(to: container)
-let png = try tab.capturePNG()
-try tab.close()
-```
-
-**Rust / GPUI (borrowed `WKWebView` via C ABI)**
-
-```rust
-let view = unsafe { attach("default", window, cx)? }; // returns gpui::NativeView
-```
-
-**Any AI agent harness (stdio MCP)**
-
-```json
-{
-  "mcpServers": {
-    "dormer": { "command": "/absolute/path/to/Dormer/bin/dormer", "args": ["mcp"] }
-  }
-}
-```
-
-**Python (terminal / scripting)**
-
-```python
-from dormer import Session
-
-with Session() as kit, kit.prepare(width=800, height=450) as tab:
-    tab.navigate('https://example.org/')
-    png = tab.capture_png()
-```
+Run `build/dormer list` for the current tool schemas. The [SDK guide](sdk/README.md) covers [browser actions](sdk/README.md#browser-actions), [Scene](sdk/README.md#scene-backend), [MCP](sdk/README.md#agent-configuration), [embedding](sdk/README.md#c-and-rust) and [result fields](sdk/README.md#tool-results).
 
 ## M4 Pro benchmarks
 
-The [Phase 1 run](BENCHMARKS.md) measured a 5.38 MB CLI and a 10.24 MB SDK ZIP. Scene opened and queried the local dashboard in 15.21 ms median from process launch. With no rasterization, one tab used 5.51 MB and five used 6.94 MB.
-
-| Engine | Launch to PNG, ms | Prepared navigation to PNG, ms | Repeat PNG, new frame, ms | After capture, MB |
-| --- | ---: | ---: | ---: | ---: |
-| Scene | 19.69 | 9.12 | 5.07 | 27.88 |
-| WebKit | 205.81 | 15.33 | 7.01 | 61.56 |
-| Chromium | 114.10 | 33.46 | 18.52 | 79.52 |
-| Electron | 268.97 | 31.63 | 17.20 | 132.31 |
-
-All four load the same local file. Scene draws a new frame for every repeat here. When nothing changed it returns its last PNG in 0.94 ms. Chromium and Electron run with frame limits off and `optimizeForSpeed` PNGs, the [fastest settings found](BENCHMARKS.md#rival-settings). Earlier versions of this table used slower ones. See the [raw samples](bench/receipts.json).
-
-A 12-tile sheet from a 5 minute 4K video takes 354 ms including launch, against 1313 ms for FFmpeg's fastest exact command. HTML to HEVC video beats parallel Chromium pages plus FFmpeg by 1.2 to 2.2 times.
-
-**Where Dormer loses:** Chromium is faster than Dormer's WebKit at launch (114 against 206 ms) and at a full launch, click and capture run (143 against 247 ms). FFmpeg is faster for one cold frame at 720p (50 against 78 ms) and at 1080p (83 against 90 ms). HTML to H.264 above 1080p is slower than Chromium with a CPU encoder. File transcodes are within about 2% of FFmpeg, which is slightly ahead. [All results and settings](BENCHMARKS.md).
+[Phase 1 measurements](BENCHMARKS.md) include process launch, prepared navigation, repeated capture, memory, codec quality and the cases where Chromium or FFmpeg won. These measurements predate the optional worker.
 
 ## Build from source
 
@@ -150,24 +53,17 @@ make verify      # Also runs live browser, media and SDK integration checks.
 make phase1      # Full verification, layout comparisons and benchmark receipts.
 ```
 
-### Additional checks
-
-- `make test-worker` builds the optional [macOS Scene worker](sdk/README.md#optional-scene-worker-on-macos) and checks both QuickJS and JavaScriptCore through the C ABI. The SDK includes the helper in `bin/`.
-- `make test-metal` exercises GPU rendering, native embedding and the layout comparison on a Metal-capable Mac. It needs the Chromium headless shell and FFmpeg. `make GPU=1 package` checks the Metal path and writes `dist/Dormer-Metal-macos-arm64.zip` alongside the default SDK. Set `DORMER_SCENE_RENDERER=vello` in the application to select it. An ordinary build rejects Vello render requests. Run `make all` after a Metal build to restore the default CLI and library.
-- `make test-react REACT_ROOT=/absolute/project` uses Bun and that project’s installed React and ReactDOM packages. Add `HEXI=1` and point to Hexi’s built web project to exercise its ComposerSurface and production stylesheet. The check compares labels, frame IDs and rendered pixels before and after a state update on a replay fork. Add `COMPARE=1` with `HEXI=1` for WebKit and Chromium geometry checks over loopback at 390 and 800 CSS px.
-- `make test-wpt WPT_ROOT=/absolute/wpt` compares 18 static pages with the upstream pixel references from the [pinned WPT revision](https://github.com/web-platform-tests/wpt/tree/9d0d0984abf180c02278efbafcf68a5be0b24a98). Use a checkout at that revision containing the flexbox, grid, positioning and reference tests under `css/`.
-- `make test-leaks` runs 64 direct fork and close cycles, then 32 streaming IOSurface cycles under macOS `leaks`.
-- `cd engine && cargo test --locked --workspace` runs the standalone Rust tests on macOS or Linux. Install system fonts for the portable painter. The AppKit host, Swift SDK, IOSurface and VideoToolbox require macOS.
+Run `python3 -B bench/layout.py --responsive` after building to compare six viewport sizes with WebKit and the Chromium headless shell. The [Makefile](Makefile) lists optional Metal, worker, React, Web Platform Test and leak checks.
 
 ## Honest limits
 
 - The packaged SDK targets Apple Silicon with macOS 14+. WebKit needs a logged-in desktop session. Scene has limited DOM, CSS and locale coverage. Use trusted local files only.
 - Scene draws no list bullets, underlines, strike-through or select arrows, and `<b>` starts a new line. Table cells cannot span rows. A missing local image or stylesheet stops the page from opening.
 - Cookie writes (`preview_set_cookies`) are scoped to `dormer_test_*` test preferences on ephemeral loopback pages; real login sessions stay inside WebKit via persistent UUID profiles and `preview_handoff`.
-- In WebKit, clicks, double-clicks, key presses, wheel scrolls, and file uploads dispatch native OS responder events (`isTrusted === true`); `hover` (unless `native: true`), `right_click`, `type`, and `select_option` default to DOM events.
+- Detached WebKit views use DOM clicks by default. Use `offscreen:true` for trusted background clicks, key presses and wheel events. Typing and selection use DOM events.
 - Background focus/visibility tests sample across actions rather than intercepting every WindowServer frame, so sub-millisecond transient flashes cannot be mathematically ruled out.
 - Snapshots read DOM and ARIA (including open Shadow DOM and same-origin iframes), not the OS accessibility tree or cross-origin iframes.
 - Standalone sessions register an undocumented WebKit drawing preference (`WebKitDebugAcceleratedDrawingEnabled=false`) for lower GPU RAM; pass `DORMER_SYSTEM_DRAWING=1` for system defaults.
 - Direct C ABI and Node-API calls run synchronously on the main thread; use `Session` or `bin/dormer mcp` for non-blocking parallel work.
 
-[SDK Guide](sdk/README.md) · [Host Integration](INTEGRATION.md) · [Contributor & Agent Guide](AGENTS.md) · [Benchmarks](BENCHMARKS.md)
+[SDK guide](sdk/README.md) · [Benchmarks](BENCHMARKS.md)
