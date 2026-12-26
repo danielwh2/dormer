@@ -380,6 +380,29 @@ def media(call, tmp, clip):
         indexed = tmp/'indexed.mp4'
         run('ffmpeg','-v','error','-ss','1.5','-i',str(full),'-c','copy',
             '-movflags','+frag_keyframe+delay_moov+global_sidx+default_base_moof',str(indexed))
+        # A global index describes byte ranges even when its timestamps differ from the video clock.
+        bframes = tmp/'bframes.mp4'
+        run('ffmpeg','-v','error','-i',str(full),'-c:v','libx264','-g','10','-bf','3',str(bframes))
+        for source, delay, flags in [(full,'0.04','+cmaf'),(full,'0.04','+dash+negative_cts_offsets'),
+                                     (bframes,'0.7','+cmaf')]:
+            delayed = tmp/f'delayed-{source.stem}{flags}.mp4'
+            run('ffmpeg','-v','error','-itsoffset',delay,'-i',str(source),'-c','copy',
+                '-movflags',flags+'+frag_keyframe+global_sidx',str(delayed))
+            encoded(call('media_transcode',path=str(delayed),output=str(delayed.with_suffix('.out.mp4')),codec='h264'))
+        clock, audio_index = tmp/'clock.mp4', tmp/'audio-index.mp4'
+        data = bytearray(fragmented.read_bytes())
+        index = data.index(b'sidx')
+        entries = index+28+8*data[index+4]  # Version 1 uses two 64-bit fields.
+        struct.pack_into('>I',data,index+12,90000)
+        for i in range(struct.unpack_from('>H',data,entries-2)[0]):
+            struct.pack_into('>I',data,entries+4+i*12,90000)  # Each fragment lasts one second.
+        clock.write_bytes(data)
+        run('ffmpeg','-v','error','-i',str(full),'-f','lavfi','-i','sine=d=12',
+            '-c:v','copy','-c:a','aac','-movflags','+dash+global_sidx',str(audio_index))
+        # Leave only the longer audio track's index.
+        data = audio_index.read_bytes()
+        assert data.count(b'sidx') == 2
+        audio_index.write_bytes(data.replace(b'sidx',b'free',1))
         # FLV carries no packet duration for the two-second hold on the last frame.
         hold, rounded = tmp/'hold.flv', tmp/'rounded.flv'
         run('ffmpeg','-v','error','-i',str(full),'-vf',r'select=lt(n\,30)+eq(n\,60)',
@@ -391,10 +414,34 @@ def media(call, tmp, clip):
         struct.pack_into('>d',data,data.index(b'duration\0')+9,10.02)
         rounded.write_bytes(data)
         broken = tmp/'broken.flv'
-        broken.write_bytes(data[:-1])
         output = tmp/'incomplete.mp4'
-        call('media_transcode',path=str(broken),output=str(output),codec='h264',fail=True)
-        assert not output.exists()
+        # Cut a footer or payload without a filesize, and the separate AVC end tag's footer.
+        for partial in (data[:-1],data[:-50],hold.read_bytes()[:-1]):
+            broken.write_bytes(partial)
+            call('media_transcode',path=str(broken),output=str(output),codec='h264',fail=True)
+            assert not output.exists()
+        # Muxers disagree on PreviousTagSize and may omit it or append unrelated data.
+        data = flv.read_bytes()
+        size = struct.unpack('>I',data[-4:])[0]
+        total = len(data)-13-4*101  # One metadata tag and 100 video tags.
+        variants = [data[:-4],hold.read_bytes()[:-4],data+b'\n',data+bytes(4),data+bytes(512),data+b'TAG'+bytes(125)]
+        # A stale byte count can coincide with duration rounding or a held last frame.
+        for contents, excess in [(data,1),(data,100000),(hold.read_bytes(),100000),
+                                 (rounded.read_bytes().replace(b'reserved\0',b'filesize\0',1),100000)]:
+            stale = bytearray(contents)
+            struct.pack_into('>d',stale,stale.index(b'filesize\0')+9,len(stale)+excess)
+            variants.append(stale)
+        variants.extend(data[:-4]+struct.pack('>I',n) for n in (size-11,size-1,total))
+        for key, creator in [('metadatacreator','MEGA'),('metadatacreator','FlixEngine'),
+                             ('creator','Open Broadcaster Software v0.655')]:
+            source = tmp/f'{creator}.flv'
+            run('ffmpeg','-v','error','-i',str(flv),'-c','copy','-metadata',key+'='+creator,str(source))
+            # FFmpeg writes its own encoder field. OBS identifies itself there.
+            variants.append(source.read_bytes()[:-4].replace(b'\x00\x07creator',b'\x00\x07encoder',1)+bytes(4))
+        for i, contents in enumerate(variants):
+            source = tmp/f'variant-{i}.flv'
+            source.write_bytes(contents)
+            encoded(call('media_transcode',path=str(source),output=str(tmp/f'variant-{i}.mp4'),codec='h264'))
         # MP3 delay leaves an empty video slot after the first AVI frame.
         avi = tmp/'skip.avi'
         run('ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=96x64:r=25:d=2',
@@ -450,6 +497,7 @@ def media(call, tmp, clip):
         for source, frames, start, duration, audio in [
             (avi,50,0,2.04,2.04), (early,30,0,3,None), (flv,100,0,10,None), (fragmented,100,0,10,None),
             (indexed,90,0,8.5,None), (hold,31,0,6.1,None), (rounded,100,0,10,None),
+            (clock,100,0,10,None), (audio_index,100,0,10,12),
             (trimmed,90,0,3,None), (longer,20,0,2,4), (late,20,1,2,2), (cut,90,.8,9,None),
             (gap,69,0,10,None), (sparse,11,0,10,None), (audio_gap,150,0,15,15), (resize,120,0,12,None)
         ]:

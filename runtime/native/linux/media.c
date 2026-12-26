@@ -675,24 +675,73 @@ static int FlushEncoder(Sink *sink, AVCodecContext *encoder) {
     return 1;
 }
 
-// FLV has no final frame duration. A byte count can reveal missing whole tags,
-// and PreviousTagSize points back to the last tag's 11-byte header.
-static int FlvTruncated(AVFormatContext *input) {
+// A global sidx precedes the first fragment. Its ranges are relative to the end
+// of the box and independent of track clocks, edit lists and presentation delays.
+static int MovIndexTruncated(AVIOContext *io) {
+    if (!io || !(io->seekable & AVIO_SEEKABLE_NORMAL)) return 0;
+    int64_t size = avio_size(io);
+    for (int64_t pos = 0; size - pos >= 8; ) {
+        if (avio_seek(io, pos, SEEK_SET) < 0) break;
+        uint64_t length = avio_rb32(io);
+        unsigned type = avio_rl32(io);
+        if (type == MKTAG('m','o','o','f')) break;
+        if (length == 1) length = avio_rb64(io);
+        if (!length || length > (uint64_t)(size - pos)) break;
+        pos += length;
+        int64_t payload = pos - avio_tell(io);
+        if (payload < 0 || avio_feof(io)) break;
+        if (type != MKTAG('s','i','d','x') || payload < 24) continue;
+        int version = avio_r8(io);
+        if (version > 1 || payload < 24 + 8 * version) continue;
+        // Skip flags, reference ID, timescale and earliest presentation time.
+        if (avio_skip(io, 15 + 4 * version) < 0) break;
+        uint64_t offset = version ? avio_rb64(io) : avio_rb32(io);
+        avio_rb16(io); // reserved
+        unsigned count = avio_rb16(io);
+        if (pos - avio_tell(io) != 12 * count) continue;
+        uint64_t bytes = 0;
+        for (unsigned i = 0; i < count; i++) {
+            bytes += avio_rb32(io) & 0x7fffffff;
+            avio_rb64(io); // duration and access point
+        }
+        uint64_t available = size - pos;
+        if (bytes && !avio_feof(io) && (offset > available || bytes > available - offset)) return 1;
+    }
+    return 0;
+}
+
+static int FlvTruncated(Video *video, int64_t last_tag, double packet_end) {
+    AVFormatContext *input = video->format;
     AVIOContext *io = input->pb;
     if (!io || !(io->seekable & AVIO_SEEKABLE_NORMAL)) return 0;
     int64_t size = avio_size(io);
     if (size < 0) return 0;
+    // Follow the last packet and any end-of-sequence tag. PreviousTagSize may
+    // be absent, nonstandard or followed by padding, but cannot be half-written.
+    while (last_tag >= 0 && size - last_tag >= 11 && avio_seek(io, last_tag, SEEK_SET) >= 0) {
+        int type = avio_r8(io);
+        if (type != 8 && type != 9 && type != 18) break;
+        unsigned length = avio_rb24(io);
+        int64_t tail = size - last_tag - 11 - length;
+        if (tail > 0 && tail < 4) return 1;
+        // An explicit AVC end tag closes the video even if the last frame is held.
+        if (video->audio_index < 0 && type == 9 && length == 5 && tail >= 0 &&
+            avio_skip(io, 7) >= 0 && avio_rb16(io) == 0x1702) return 0;
+        if (tail < 4) break;
+        last_tag = size - tail + 4;
+    }
+    // A stale filesize needs corroboration. Allow half a frame for duration rounding.
+    double tolerance = video->fps > 0 ? 0.5 / video->fps : 0.001;
+    if (packet_end <= 0 || packet_end + tolerance >= input->duration / (double)AV_TIME_BASE) return 0;
     const AVDictionaryEntry *entry = av_dict_get(input->metadata, "filesize", NULL, 0);
     if (entry) {
         char *end;
         errno = 0;
         int64_t declared = g_ascii_strtoll(entry->value, &end, 10);
-        if (!errno && !*end && declared > size) return 1;
+        // A missing whole tag needs at least its 11-byte header and 4-byte footer.
+        if (!errno && !*end && declared > size && declared - size >= 15) return 1;
     }
-    if (size < 15 || avio_seek(io, size - 4, SEEK_SET) < 0) return 1;
-    int64_t tag = avio_rb32(io);
-    if (tag < 11 || tag > size - 4 || avio_seek(io, size - 4 - tag + 1, SEEK_SET) < 0) return 1;
-    return avio_rb24(io) + 11 != tag || avio_feof(io);
+    return 0;
 }
 
 static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char *temp,
@@ -811,6 +860,9 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     const char *format = input->iformat->name;
     int avi = av_match_name("avi", format);
     int mov = av_match_name("mov", format);
+    int flv = av_match_name("flv", format);
+    int64_t last_tag = -1;
+    int corrupt = 0;
     int matroska = av_match_name("matroska", format);
     for (;;) {
         int read = av_read_frame(input, packet);
@@ -836,7 +888,11 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (adec && !EncodeAudio(&sink, NULL, astream->time_base)) goto failed;
             break;
         }
-        if ((matroska || (mov && packet->stream_index == video->video_index)) && packet->pts != AV_NOPTS_VALUE) {
+        if (flv) {
+            last_tag = packet->pos;
+            corrupt = packet->flags & AV_PKT_FLAG_CORRUPT;
+        }
+        if ((matroska || flv) && packet->pts != AV_NOPTS_VALUE) {
             AVStream *stream = input->streams[packet->stream_index];
             packet_end = fmax(packet_end, ((double)packet->pts + packet->duration) * av_q2d(stream->time_base));
         }
@@ -876,20 +932,13 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (!WriteReady(&sink)) goto failed;
         }
     }
-    // The MOV sample index reflects edit lists. Fragments add entries beyond the initial
-    // sample count, so also check the duration declared by a global segment index.
+    // The MOV sample index reflects edit lists but only includes fragments we read.
     int64_t expected = mov ? avformat_index_get_entries_count(vstream) : vstream->nb_frames;
-    double declared_end = 0;
-    if (mov && expected > vstream->nb_frames && vstream->duration > 0) {
-        // A leading edit can move packet timestamps before zero without shortening the index.
-        int64_t start = vstream->start_time == AV_NOPTS_VALUE ? 0 : FFMIN(0, vstream->start_time);
-        declared_end = (start + vstream->duration) * av_q2d(vtime);
-    }
     // Matroska declares the end of the longest track. Transport stream durations are estimates.
-    if (matroska) declared_end = input->duration / (double)AV_TIME_BASE;
     if (sink.vpts == AV_NOPTS_VALUE || video_slots < expected ||
-        (av_match_name("flv", format) && FlvTruncated(input)) ||
-        packet_end + (matroska ? 0.5 : 0.001) < declared_end) {
+        (mov && expected > vstream->nb_frames && MovIndexTruncated(input->pb)) ||
+        (flv && (corrupt || FlvTruncated(video, last_tag, packet_end))) ||
+        (matroska && packet_end + 0.5 < input->duration / (double)AV_TIME_BASE)) {
         reason = g_strdup("Video ended before its declared length");
         goto failed;
     }
