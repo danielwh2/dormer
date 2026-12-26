@@ -372,10 +372,22 @@ def media(call, tmp, clip):
         run('ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=96x64:r=10:d=10',
             '-c:v','libx264','-bf','0','-g','10','-movflags','+faststart',str(full))
         run('ffmpeg','-v','error','-i',str(full),'-c','copy',str(tmp/'full.mkv'))
-        for source, keep in [(full,50),(full,99),(tmp/'full.mkv',50)]:
+        flv, fragmented = tmp/'full.flv', tmp/'fragmented.mp4'
+        run('ffmpeg','-v','error','-i',str(full),'-c:v','flv',str(flv))
+        run('ffmpeg','-v','error','-i',str(full),'-c','copy',
+            '-movflags','+frag_keyframe+empty_moov+global_sidx+default_base_moof',str(fragmented))
+        # MP3 delay leaves an empty video slot after the first AVI frame.
+        avi = tmp/'skip.avi'
+        run('ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=96x64:r=25:d=2',
+            '-f','lavfi','-i','sine=d=2','-c:v','mpeg4','-c:a','mp3',str(avi))
+        for source, keep in [(full,50),(full,99),(tmp/'full.mkv',50),(flv,99),(fragmented,50),(avi,49)]:
             packets = json.loads(run('ffprobe','-v','error','-show_entries','packet=pos','-of','json',str(source)))['packets']
-            short = tmp/f'short-{keep}{source.suffix}'
-            short.write_bytes(source.read_bytes()[:int(packets[keep]['pos'])])
+            short = tmp/f'short-{keep}-{source.name}'
+            data, end = source.read_bytes(), int(packets[keep]['pos'])
+            if source == fragmented:
+                # Drop whole fragments so only the global index reveals the missing tail.
+                end = data.rindex(b'moof',0,end)-4
+            short.write_bytes(data[:end])
             output = tmp/'incomplete.mp4'
             call('media_transcode',path=str(short),output=str(output),codec='h264',fail=True)
             assert not output.exists()
@@ -384,6 +396,14 @@ def media(call, tmp, clip):
         run('ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=96x64:r=30:d=4',
             '-c:v','libx264','-g','120','-bf','0',str(original))
         run('ffmpeg','-v','error','-ss','1','-i',str(original),'-c','copy',str(trimmed))
+        # End playback at three seconds but keep all ten seconds of media samples.
+        early = tmp/'early.mp4'
+        data = bytearray(full.read_bytes())
+        for box, offset in [(b'mvhd',20),(b'tkhd',24),(b'elst',12)]:
+            pos = data.index(box)+offset
+            assert struct.unpack_from('>I',data,pos)[0] == 10000
+            struct.pack_into('>I',data,pos,3000)
+        early.write_bytes(data)
         # Matroska duration includes longer audio and delayed video starts.
         longer, late = tmp/'longer.mkv', tmp/'late.mkv'
         for source, delay, audio in [(longer,0,4),(late,1,2)]:
@@ -410,6 +430,7 @@ def media(call, tmp, clip):
             '-c:v','libx264','-bf','0',str(small))
         resize.write_bytes(transport.read_bytes()+small.read_bytes())
         for source, frames, start, duration, audio in [
+            (avi,50,0,2.04,2.04), (early,30,0,3,None), (flv,100,0,10,None), (fragmented,100,0,10,None),
             (trimmed,90,0,3,None), (longer,20,0,2,4), (late,20,1,2,2), (cut,90,.8,9,None),
             (gap,69,0,10,None), (sparse,11,0,10,None), (audio_gap,150,0,15,15), (resize,120,0,12,None)
         ]:

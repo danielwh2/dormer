@@ -783,10 +783,13 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (avcodec_open2(adec, adecoder, NULL) < 0) { reason = g_strdup("Cannot open audio decoder"); goto failed; }
         }
     }
-    int64_t video_packets = 0;
+    int64_t video_slots = 0;
     double packet_end = 0;
-    // Matroska declares the end of the longest track. Transport stream durations are estimates.
-    int matroska = av_match_name("matroska", input->iformat->name);
+    const char *format = input->iformat->name;
+    int avi = av_match_name("avi", format);
+    int mov = av_match_name("mov", format);
+    int matroska = av_match_name("matroska", format);
+    int flv = av_match_name("flv", format);
     for (;;) {
         int read = av_read_frame(input, packet);
         if (read < 0) {
@@ -811,12 +814,17 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (adec && !EncodeAudio(&sink, NULL, astream->time_base)) goto failed;
             break;
         }
-        if (matroska && packet->pts != AV_NOPTS_VALUE) {
+        if ((matroska || flv || (mov && packet->stream_index == video->video_index)) && packet->pts != AV_NOPTS_VALUE) {
             AVStream *stream = input->streams[packet->stream_index];
-            packet_end = fmax(packet_end, ((double)packet->pts + packet->duration) * av_q2d(stream->time_base));
+            double end = ((double)packet->pts + packet->duration) * av_q2d(stream->time_base);
+            // FLV1 packets can lack a duration even when the header gives a frame rate.
+            if (flv && stream == vstream && !packet->duration && video->fps > 0) end += 1 / video->fps;
+            packet_end = fmax(packet_end, end);
         }
         if (packet->stream_index == video->video_index) {
-            video_packets++;
+            // AVI counts empty slots in its header. The demuxer skips them but advances DTS.
+            if (avi && packet->dts >= 0) video_slots = av_sat_add64(packet->dts, 1);
+            else video_slots++;
             int sent = avcodec_send_packet(vdec, packet);
             if (sent < 0 && sent != AVERROR(EAGAIN)) { reason = g_strdup("Cannot decode video"); av_packet_unref(packet); goto failed; }
             if (sent >= 0)
@@ -849,9 +857,15 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
             if (!WriteReady(&sink)) goto failed;
         }
     }
-    // MP4 edit lists can hide samples from the decoder even when all packets were read.
-    if (sink.vpts == AV_NOPTS_VALUE || video_packets < vstream->nb_frames ||
-        (matroska && packet_end + 0.5 < input->duration / (double)AV_TIME_BASE)) {
+    // The MOV sample index reflects edit lists. Fragments add entries beyond the initial
+    // sample count, so also check the duration declared by a global segment index.
+    int64_t expected = mov ? avformat_index_get_entries_count(vstream) : vstream->nb_frames;
+    double declared_end = 0;
+    if (mov && expected > vstream->nb_frames) declared_end = vstream->duration * av_q2d(vtime);
+    // Matroska and FLV declare the end of the longest track. Transport stream durations are estimates.
+    if (matroska || flv) declared_end = input->duration / (double)AV_TIME_BASE;
+    if (sink.vpts == AV_NOPTS_VALUE || video_slots < expected ||
+        packet_end + (matroska ? 0.5 : 0.001) < declared_end) {
         reason = g_strdup("Video ended before its declared length");
         goto failed;
     }
