@@ -1,5 +1,6 @@
 #include "dormer.h"
 #include <cairo.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pango/pangocairo.h>
 #include <stdlib.h>
@@ -95,46 +96,47 @@ JVal *SnapshotDeliver(cairo_surface_t *surface, const char *path, const char *ca
         g_byte_array_free(sink.bytes, TRUE);
         return Failure("PNG encoding failed");
     }
+    return DeliverPNG(sink.bytes, width, height, path, caption);
+}
+
+// Only clean up a path this call created. Never overwrite existing user files.
+JVal *WriteNew(const char *path, const void *data, size_t length) {
+    if (!g_path_is_absolute(path)) return Failure("Expected an absolute output path");
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0) return Failure("Output path already exists or cannot be written");
+    size_t written = 0;
+    while (written < length) {
+        ssize_t n = write(fd, (const uint8_t *)data + written, length - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        written += (size_t)n;
+    }
+    if (close(fd) || written != length) {
+        unlink(path);
+        return Failure("Cannot write output");
+    }
+    return NULL;
+}
+
+JVal *DeliverPNG(GByteArray *bytes, int width, int height, const char *path, const char *caption) {
     JVal *result = jobj();
     jsetstr(result, "text", caption ? caption : "Viewport");
     if (path) {
-        if (!g_path_is_absolute(path)) {
-            g_byte_array_free(sink.bytes, TRUE);
-            jfree(result);
-            return Failure("Expected an absolute output path");
-        }
-        int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-        if (fd < 0) {
-            g_byte_array_free(sink.bytes, TRUE);
-            jfree(result);
-            return Failure("Output path already exists or cannot be written");
-        }
-        size_t written = 0;
-        while (written < sink.bytes->len) {
-            ssize_t n = write(fd, sink.bytes->data + written, sink.bytes->len - written);
-            if (n <= 0) break;
-            written += (size_t)n;
-        }
-        close(fd);
-        if (written != sink.bytes->len) {
-            unlink(path);
-            g_byte_array_free(sink.bytes, TRUE);
-            jfree(result);
-            return Failure("Cannot write output");
-        }
-        g_byte_array_free(sink.bytes, TRUE);
+        JVal *failure = WriteNew(path, bytes->data, bytes->len);
+        g_byte_array_free(bytes, TRUE);
+        if (failure) { jfree(result); return failure; }
         jsetstr(result, "screenshotPath", path);
         jsetnum(result, "width", width);
         jsetnum(result, "height", height);
         return result;
     }
-    if (sink.bytes->len > inlineLimit) {
-        g_byte_array_free(sink.bytes, TRUE);
+    if (bytes->len > inlineLimit) {
+        g_byte_array_free(bytes, TRUE);
         jfree(result);
         return Failure("PNG exceeds inline limit, supply output");
     }
-    char *base64 = g_base64_encode(sink.bytes->data, sink.bytes->len);
-    g_byte_array_free(sink.bytes, TRUE);
+    char *base64 = g_base64_encode(bytes->data, bytes->len);
+    g_byte_array_free(bytes, TRUE);
     JVal *shot = jobj();
     jsetstr(shot, "data", base64);
     g_free(base64);

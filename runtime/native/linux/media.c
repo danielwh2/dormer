@@ -7,6 +7,7 @@
 #include <libavutil/display.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 #include <libavutil/time.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -97,16 +98,19 @@ static JVal *Batch(JVal *args) {
         GdkPixbuf *pixbuf = source && g_path_is_absolute(source)
             ? gdk_pixbuf_new_from_file_at_size(source, (int)maxSize, (int)maxSize, NULL) : NULL;
         char *dest = g_strdup_printf("%s/%04d.jpg", directory, i);
-        GError *error = NULL;
-        int ok = pixbuf && gdk_pixbuf_save(pixbuf, dest, "jpeg", &error, "quality", "85", NULL);
+        char *jpeg = NULL;
+        gsize size = 0;
+        JVal *failure;
+        if (pixbuf && gdk_pixbuf_save_to_buffer(pixbuf, &jpeg, &size, "jpeg", NULL, "quality", "85", NULL))
+            failure = WriteNew(dest, jpeg, size);
+        else
+            failure = Failure("Cannot produce thumbnail");
+        g_free(jpeg);
         if (pixbuf) g_object_unref(pixbuf);
-        if (!ok) {
-            const char *message = error ? error->message : (pixbuf ? "Cannot write thumbnail" : "Cannot decode thumbnail");
+        if (failure) {
             g_free(dest);
             for (int j = 0; j < outputs->count; j++) unlink(outputs->items[j]->str);
             jfree(outputs);
-            JVal *failure = Failure(message);
-            if (error) g_error_free(error);
             return failure;
         }
         jpush(outputs, jstr(dest));
@@ -125,7 +129,7 @@ typedef struct {
     double duration, fps;
     int64_t origin;
     int width, height;
-    int rotation_swap;
+    int rotation;
     const char *codec;
 } Video;
 
@@ -170,15 +174,15 @@ static int VideoOpen(const char *path, Video *video, const char **reason) {
     video->width = par->width;
     video->height = par->height;
     video->codec = avcodec_get_name(par->codec_id);
-    video->rotation_swap = 0;
+
     const AVPacketSideData *matrix = av_packet_side_data_get(par->coded_side_data, par->nb_coded_side_data,
                                                              AV_PKT_DATA_DISPLAYMATRIX);
     if (matrix && matrix->size >= sizeof(int32_t) * 9) {
         double rotation = av_display_rotation_get((const int32_t *)matrix->data);
         if (isfinite(rotation)) {
             int r = ((int)lround(rotation) % 360 + 360) % 360;
+            if (r % 90 == 0) video->rotation = r;
             if (r == 90 || r == 270) {
-                video->rotation_swap = 1;
                 int t = video->width;
                 video->width = video->height;
                 video->height = t;
@@ -208,7 +212,7 @@ static AVCodecContext *OpenDecoder(Video *video) {
 
 // Decode the frame shown at the requested time: the last one presented at or before it, or the
 // first frame if the track starts later. actual receives the time of the frame returned.
-static uint8_t *ExtractFrame(Video *video, AVCodecContext *decoder, double second, int target_w, int target_h, double *actual) {
+static uint8_t *ExtractFrame(Video *video, AVCodecContext *decoder, double second, int target_w, int target_h, double *actual, int *deep) {
     AVStream *stream = video->format->streams[video->video_index];
     double tick = av_q2d(stream->time_base);
     int64_t origin = av_rescale_q(video->origin, AV_TIME_BASE_Q, stream->time_base);
@@ -257,24 +261,67 @@ static uint8_t *ExtractFrame(Video *video, AVCodecContext *decoder, double secon
     }
     uint8_t *bytes = NULL;
     if (have_chosen) {
-        bytes = malloc((size_t)target_w * (size_t)target_h * 4);
-        if (bytes) {
-            struct SwsContext *sws = sws_getContext(chosen->width, chosen->height, chosen->format,
-                target_w, target_h, AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
-            if (!sws) { free(bytes); bytes = NULL; }
-            else {
-                uint8_t *planes[4] = { bytes, NULL, NULL, NULL };
-                int strides[4] = { target_w * 4, 0, 0, 0 };
-                sws_scale(sws, (const uint8_t *const *)chosen->data, chosen->linesize, 0, chosen->height, planes, strides);
-                sws_freeContext(sws);
+        const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(chosen->format);
+        if (deep) *deep = desc && desc->comp[0].depth > 8;
+        int wide = deep && *deep;
+        int stride = wide ? 6 : 4;
+        int swap = video->rotation == 90 || video->rotation == 270;
+        int w = swap ? target_h : target_w, h = swap ? target_w : target_h;
+        size_t size = (size_t)w * h * stride;
+        struct SwsContext *sws = sws_getContext(chosen->width, chosen->height, chosen->format,
+            w, h, wide ? AV_PIX_FMT_RGB48BE : AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
+        if (sws) {
+            uint8_t *src = malloc(size + AV_INPUT_BUFFER_PADDING_SIZE);
+            uint8_t *planes[4] = { src };
+            int strides[4] = { w * stride };
+            if (src && sws_scale(sws, (const uint8_t *const *)chosen->data, chosen->linesize,
+                                0, chosen->height, planes, strides) == h) {
                 *actual = (chosenTime - origin) * tick;
+                if (!video->rotation) {
+                    bytes = src;
+                    src = NULL;
+                } else if ((bytes = malloc(size))) {
+                    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                        int dx = video->rotation == 90 ? y : swap ? h-1-y : w-1-x;
+                        int dy = video->rotation == 90 ? w-1-x : swap ? x : h-1-y;
+                        memcpy(bytes + (dy * target_w + dx) * stride, src + (y * w + x) * stride, stride);
+                    }
+                }
             }
+            free(src);
+            sws_freeContext(sws);
         }
     }
     av_frame_free(&chosen);
     av_frame_free(&frame);
     av_packet_free(&packet);
     return bytes;
+}
+
+// Cairo accepts only 8-bit channels. Keep deep single frames in RGB48 through PNG encoding.
+static JVal *DeepPNG(uint8_t *bytes, int width, int height, const char *path, const char *caption) {
+    AVCodecContext *encoder = avcodec_alloc_context3(avcodec_find_encoder(AV_CODEC_ID_PNG));
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
+    JVal *result = NULL;
+    if (encoder && frame && packet) {
+        encoder->width = frame->width = width;
+        encoder->height = frame->height = height;
+        encoder->pix_fmt = frame->format = AV_PIX_FMT_RGB48BE;
+        encoder->time_base = (AVRational){1, 1};
+        frame->data[0] = bytes;
+        frame->linesize[0] = width * 6;
+        if (avcodec_open2(encoder, NULL, NULL) >= 0 && avcodec_send_frame(encoder, frame) >= 0 &&
+            avcodec_receive_packet(encoder, packet) >= 0) {
+            GByteArray *png = g_byte_array_append(g_byte_array_new(), packet->data, packet->size);
+            result = DeliverPNG(png, width, height, path, caption);
+        }
+    }
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&encoder);
+    free(bytes);
+    return result ? result : Failure("Cannot encode 16-bit PNG");
 }
 
 static void DrawLabel(cairo_t *cr, double x, double y, const char *text) {
@@ -301,8 +348,7 @@ static JVal *Frames(Video *video, JVal *args) {
     int byFrames = jget(args, "frames") != NULL;
     if (byFrames && video->fps <= 0) return Failure("Missing nominal frame rate");
     double edge = jgetn(args, "maxSize", count == 1 ? 8192 : 320);
-    double width = video->rotation_swap ? video->height : video->width;
-    double height = video->rotation_swap ? video->width : video->height;
+    double width = video->width, height = video->height;
     double scale = edge / (width > height ? width : height);
     if (scale > 1.0) scale = 1.0;
     int w = (int)ceil(width * scale), h = (int)ceil(height * scale);
@@ -326,11 +372,13 @@ static JVal *Frames(Video *video, JVal *args) {
     JVal *result = NULL;
     if (count == 1) {
         double actual = times[0];
-        uint8_t *pixels = ExtractFrame(video, decoder, times[0], w, h, &actual);
+        int deep = 0;
+        uint8_t *pixels = ExtractFrame(video, decoder, times[0], w, h, &actual, &deep);
         if (pixels) {
             char caption[64];
             g_snprintf(caption, sizeof caption, "%.3f s", actual);
-            result = DeliverPixels(pixels, w, h, jgets(args, "output"), caption);
+            result = deep ? DeepPNG(pixels, w, h, jgets(args, "output"), caption)
+                          : DeliverPixels(pixels, w, h, jgets(args, "output"), caption);
         }
     }
     if (!result) {
@@ -346,7 +394,7 @@ static JVal *Frames(Video *video, JVal *args) {
         GString *labels = g_string_new("");
         for (int i = 0; i < count; i++) {
             double actual = times[i];
-            uint8_t *pixels = ExtractFrame(video, decoder, times[i], w, h, &actual);
+            uint8_t *pixels = ExtractFrame(video, decoder, times[i], w, h, &actual, NULL);
             if (!pixels) { result = Failure("Frame unavailable"); break; }
             int column = i % columns, row = i / columns;
             for (int y = 0; y < h; y++)
@@ -435,7 +483,7 @@ typedef struct {
     struct SwrContext *swr;
     AVFrame *vframe, *aframe;
     AVPacket *packet;
-    int64_t vpts, apts, origin, shift;
+    int64_t vpts, apts, origin, shift, audio_left;
     const char *error;
     AVAudioFifo *fifo;
     int vaapi;
@@ -571,7 +619,14 @@ static int EncodeAudio(Sink *sink, AVFrame *decoded, AVRational time_base) {
     int converted = swr_convert(sink->swr, out, capacity,
         decoded ? (const uint8_t **)decoded->data : NULL, decoded ? decoded->nb_samples : 0);
     if (converted < 0) { sink->error = "Cannot convert audio"; av_freep(&out[0]); av_freep(&out); return 0; }
-    if (converted > 0) av_audio_fifo_write(sink->fifo, (void **)out, converted);
+    if (converted > sink->audio_left) converted = (int)sink->audio_left;
+    if (converted > 0 && av_audio_fifo_write(sink->fifo, (void **)out, converted) != converted) {
+        sink->error = "Cannot buffer audio";
+        av_freep(&out[0]);
+        av_freep(&out);
+        return 0;
+    }
+    sink->audio_left -= converted;
     av_freep(&out[0]);
     av_freep(&out);
     return DrainAudio(sink);
@@ -632,6 +687,15 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
     sink.video->time_base = vtime;
     avcodec_parameters_from_context(sink.video->codecpar, sink.venc);
     sink.video->codecpar->codec_tag = 0;
+    const AVPacketSideData *matrix = av_packet_side_data_get(vstream->codecpar->coded_side_data,
+        vstream->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+    if (matrix) {
+        AVCodecParameters *par = sink.video->codecpar;
+        AVPacketSideData *copy = av_packet_side_data_new(&par->coded_side_data, &par->nb_coded_side_data,
+            AV_PKT_DATA_DISPLAYMATRIX, matrix->size, 0);
+        if (!copy) { reason = g_strdup("Cannot preserve video orientation"); goto failed; }
+        memcpy(copy->data, matrix->data, matrix->size);
+    }
     if (astream) {
         const AVCodec *aencoder = avcodec_find_encoder(AV_CODEC_ID_AAC);
         if (!aencoder) { reason = g_strdup("Missing AAC encoder"); goto failed; }
@@ -641,6 +705,12 @@ static JVal *TranscodeRun(Video *video, JVal *args, const char *path, const char
         sink.aenc->bit_rate = 128000;
         av_channel_layout_default(&sink.aenc->ch_layout, 2);
         sink.aenc->time_base = (AVRational){ 1, 48000 };
+        // Older AAC decoders return padding after the track end. Count output samples,
+        // independently of the starting timestamp. Joined transport streams can reset time.
+        sink.audio_left = INT64_MAX;
+        if (astream->codecpar->codec_id == AV_CODEC_ID_AAC && astream->duration > 0 &&
+            !(input->iformat->flags & AVFMT_TS_DISCONT))
+            sink.audio_left = av_rescale_q(astream->duration, astream->time_base, sink.aenc->time_base);
         if (header) sink.aenc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         if (avcodec_open2(sink.aenc, aencoder, NULL) < 0) { reason = g_strdup("Cannot open AAC encoder"); goto failed; }
         sink.audio = avformat_new_stream(sink.output, NULL);

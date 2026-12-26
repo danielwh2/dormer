@@ -74,4 +74,6 @@ void DMREnqueue(const char *domain, const char *name, JVal *args, const char *sc
 void WebCall(const char *name, JVal *args, const char *script, Reply *done);
 GtkWidget *TabView(const char *key);
 JVal *MediaCall(const char *name, JVal *args);
+JVal *WriteNew(const char *path, const void *data, size_t length);
+JVal *DeliverPNG(GByteArray *bytes, int width, int height, const char *path, const char *caption);
 JVal *SnapshotDeliver(cairo_surface_t *surface, const char *path, const char *caption, JVal *marks, double scale);

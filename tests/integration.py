@@ -247,7 +247,7 @@ def media(call, tmp, clip):
     call('film_frames',path=path,count=2,frames=[1],fail=True)
     image = call('film_frames',path=path,frames=[15])
     assert image['screenshot']['width']==640 and '0.500' in image['text']
-    # Frame 15 alone has a white center marker. The clip uses reordered H.264 frames.
+    # Frames 15 and 59 have white center markers. The clip uses reordered H.264 frames.
     assert center_gray(image['screenshot']) > 250
     assert center_gray(call('film_frames',path=path,seconds=[0.5],maxSize=320)['screenshot']) > 250
     assert center_gray(call('film_frames',path=path,frames=[14])['screenshot']) < 10
@@ -304,6 +304,11 @@ def media(call, tmp, clip):
     call('film_frames',path=path,count=4,output=out,fail=True)
     call('image_thumbnails',paths=[out,path],directory=str(tmp),fail=True)
     assert not (tmp/'0000.jpg').exists()
+    existing = tmp/'0001.jpg'
+    existing.write_bytes(b'keep')
+    call('image_thumbnails',paths=[out,out],directory=str(tmp),maxSize=100,fail=True)
+    assert existing.read_bytes()==b'keep' and not (tmp/'0000.jpg').exists()
+    existing.unlink()
     batch = call('image_thumbnails',paths=[out,out],directory=str(tmp),maxSize=100)
     assert len(batch['paths']) == 2 and all(cli('media_probe',path=p)['width']==100 for p in batch['paths'])
     for codec, options in [('h264',{}), ('hevc',{}), ('hevc',{'preferSpeed':False})]:
@@ -330,6 +335,14 @@ def media(call, tmp, clip):
     times = sorted(float(p['pts_time']) for p in packets)
     assert abs(next(t for t in times if t > 0)-.5) < .02 and abs(times[-1]-2.467) < .02, times
     if not DARWIN:
+        # Display dimensions and orientation must survive both extraction and remux.
+        original, rotated = tmp/'portrait.mp4', tmp/'portrait-out.mp4'
+        run('ffmpeg','-v','error','-display_rotation','90','-i',path,'-c','copy',str(original))
+        shot = call('film_frames',path=str(original),frames=[15])['screenshot']
+        assert (shot['width'],shot['height'])==(360,640)
+        encoded(call('media_transcode',path=str(original),output=str(rotated),codec='h264'))
+        probe = call('media_probe',path=str(rotated))
+        assert (probe['width'],probe['height'])==(360,640), probe
         # Joined transport streams restart their clock. The second half must follow the first.
         part, joined = tmp/'part.ts', tmp/'joined.ts'
         run('ffmpeg','-v','error','-i',path,'-c','copy',str(part))
@@ -550,7 +563,21 @@ def linux_scene(server, tmp, url):
     fallback = next(e for e in server.call('preview_events')['events'] if e['type']=='backend.fallback')
     assert fallback['v'] == 3 and fallback['data']['origin'] == url.rstrip('/'), fallback
     server.call('preview_close')
-    print('Linux catalog and Scene option rejection passed')
+    server.call('preview_open', url='http://127.0.0.1:1/', timeoutMs=2000, fail=True)
+    for width, height in [(800,450), (333,777), (1024,768)]:
+        server.call('preview_open', url=url, offscreen=True, width=width, height=height)
+        fragment = url+'#part'
+        assert server.call('preview_navigate', url=fragment, timeoutMs=2000)['url']==fragment
+        server.call('preview_evaluate', expression="history.pushState({}, '', '/state')")
+        assert server.call('preview_back', timeoutMs=2000)['url']==fragment
+        assert server.call('preview_forward', timeoutMs=2000)['url']==url+'state'
+        server.call('preview_evaluate', expression="document.body.style.width='3000px'")
+        server.call('preview_act', action='scroll', deltaX=60, deltaY=120)
+        pos = server.call('preview_evaluate', expression=
+            "new Promise(r=>setTimeout(()=>r([scrollX,scrollY]),350))")['value']
+        assert pos==[60,120], (width,height,pos)
+        server.call('preview_close')
+    print('Linux catalog, same-document navigation and wheel distances passed')
 
 
 def main():

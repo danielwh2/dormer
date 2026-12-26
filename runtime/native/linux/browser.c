@@ -1,5 +1,6 @@
 #include "dormer.h"
 #include <fcntl.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -34,6 +35,7 @@ struct Tab {
     // 1 while a requested load has not started yet, 2 once its load-changed STARTED arrived.
     int nav_pending;
     Reply *nav_reply;
+    char *history_uri;
     int width, height;
 };
 
@@ -544,9 +546,9 @@ static JVal *DoScroll(Tab *tab, JVal *args, double x, double y) {
     event->scroll.x = x / scale;
     event->scroll.y = y / scale;
     event->scroll.direction = GDK_SCROLL_SMOOTH;
-    // WebKitGTK scales GDK smooth deltas by 44 when building the DOM wheel event.
-    event->scroll.delta_x = deltaX / 44.0;
-    event->scroll.delta_y = deltaY / 44.0;
+    // WebKitGTK converts smooth scroll units separately on each viewport axis.
+    event->scroll.delta_x = deltaX / floor(pow(MAX(1, gtk_widget_get_allocated_width(widget)), 2.0 / 3.0));
+    event->scroll.delta_y = deltaY / floor(pow(MAX(1, gtk_widget_get_allocated_height(widget)), 2.0 / 3.0));
     Dispatch(tab, event, PointerDevice(window));
     return NULL;
 }
@@ -832,7 +834,7 @@ static void Input(Tab *tab, JVal *args, const char *script, Reply *reply) {
     if (!action) action = "none";
     int key = strcmp(action, "press_key") == 0;
     int upload = strcmp(action, "upload_file") == 0;
-    int native = key || upload || jgetb(args, "native", 0) || (tab->offscreen && !jgetb(args, "native", 0));
+    int native = key || upload || jgetb(args, "native", tab->offscreen);
     if (strcmp(action, "right_click") == 0 || strcmp(action, "select_option") == 0 ||
         strcmp(action, "type") == 0) native = 0;
     if (strcmp(action, "hover") == 0 && !jgetb(args, "native", 0)) native = 0;
@@ -986,6 +988,24 @@ static void Cookies(Tab *tab, JVal *values, Reply *reply) {
 
 // ---- network policy, navigation, downloads ----
 
+static void FinishNavigation(Tab *tab) {
+    Reply *reply = tab->nav_reply;
+    tab->nav_pending = 0;
+    tab->nav_reply = NULL;
+    Reply_Send(reply, TabStatus(tab));
+}
+
+// Fragment changes and same-document history traversal do not start a load.
+// Never complete a provisional network navigation just because its URI changed.
+static void OnUriChanged(WebKitWebView *view, GParamSpec *spec, gpointer data) {
+    (void)spec;
+    Tab *tab = data;
+    if (tab->dead || tab->nav_pending != 1 || !tab->history_uri || webkit_web_view_is_loading(view)) return;
+    if (g_strcmp0(webkit_web_view_get_uri(view), tab->history_uri) != 0) return;
+    TabEvent(tab, "navigation.finished", TabStatus(tab));
+    FinishNavigation(tab);
+}
+
 static void OnLoadChanged(WebKitWebView *view, WebKitLoadEvent event, gpointer data) {
     (void)view;
     Tab *tab = data;
@@ -995,12 +1015,7 @@ static void OnLoadChanged(WebKitWebView *view, WebKitLoadEvent event, gpointer d
     if (event == WEBKIT_LOAD_STARTED && tab->nav_pending == 1) tab->nav_pending = 2;
     if (event == WEBKIT_LOAD_FINISHED) {
         TabEvent(tab, "navigation.finished", TabStatus(tab));
-        if (tab->nav_pending == 2 && tab->nav_reply) {
-            Reply *reply = tab->nav_reply;
-            tab->nav_pending = 0;
-            tab->nav_reply = NULL;
-            Reply_Send(reply, TabStatus(tab));
-        }
+        if (tab->nav_pending == 2 && tab->nav_reply) FinishNavigation(tab);
     }
 }
 
@@ -1014,7 +1029,8 @@ static gboolean OnLoadFailed(WebKitWebView *view, WebKitLoadEvent event, gchar *
         tab->nav_pending = 1;
         return TRUE;
     }
-    if (tab->nav_pending == 2 && tab->nav_reply) {
+    if (tab->nav_reply && (tab->nav_pending == 2 ||
+        g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_CANNOT_USE_RESTRICTED_PORT))) {
         Reply *reply = tab->nav_reply;
         tab->nav_pending = 0;
         tab->nav_reply = NULL;
@@ -1491,6 +1507,11 @@ static void OpenDone(void *ud, JVal *result) {
     OpenCtx *ctx = ud;
     Tab *tab = ctx->tab;
     Reply *reply = ctx->reply;
+    if (!jget(result, "error") && strcmp(ctx->url, "about:blank") &&
+        g_strcmp0(jgets(result, "url"), "about:blank") == 0) {
+        jfree(result);
+        result = Problem("navigation_failed", "WebKit refused the initial URL");
+    }
     int failed = jget(result, "error") != NULL;
     // After a deadline the nav slot still holds this reply; TabDispose releases it.
     if (failed && tab && !tab->dead) TabDispose(tab);
@@ -1655,6 +1676,13 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
         manager = webkit_website_data_manager_new_ephemeral();
     }
     tab->context = webkit_web_context_new_with_website_data_manager(manager);
+    g_object_unref(manager);
+    webkit_web_context_set_sandbox_enabled(tab->context, TRUE);
+    if (!webkit_web_context_get_sandbox_enabled(tab->context)) {
+        TabDispose(tab);
+        Reply_Send(reply, Failure("WebKit process sandbox unavailable"));
+        return;
+    }
     g_signal_connect(tab->context, "download-started", G_CALLBACK(OnDownloadStarted), tab);
     if (local) webkit_web_context_register_uri_scheme(tab->context, "kit", KitRequest, tab, NULL);
 
@@ -1690,6 +1718,7 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
     g_object_unref(settings);
     tab->web = web;
     g_signal_connect(web, "decide-policy", G_CALLBACK(OnDecidePolicy), tab);
+    g_signal_connect(web, "notify::uri", G_CALLBACK(OnUriChanged), tab);
     g_signal_connect(web, "load-changed", G_CALLBACK(OnLoadChanged), tab);
     g_signal_connect(web, "load-failed", G_CALLBACK(OnLoadFailed), tab);
     g_signal_connect(web, "web-process-terminated", G_CALLBACK(OnProcessTerminated), tab);
@@ -1740,6 +1769,7 @@ typedef struct {
 static void NavDone(void *ud, JVal *result) {
     NavCtx *ctx = ud;
     Tab *tab = ctx->tab;
+    g_clear_pointer(&tab->history_uri, g_free);
     // Only the deadline leaves this reply in the slot: release it and stop the load, as macOS does.
     if (!tab->dead && tab->nav_reply == ctx->timed) {
         tab->nav_pending = 0;
@@ -1767,6 +1797,17 @@ static void Navigate(Tab *tab, const char *name, const char *url, double timeout
         tab->nav_pending = 0;
         tab->nav_reply = NULL;
         Reply_Send(old, Problem("operation_failed", "Navigation superseded"));
+    }
+    WebKitBackForwardList *list = webkit_web_view_get_back_forward_list(tab->web);
+    WebKitBackForwardListItem *item = NULL;
+    if (strcmp(name, "preview_back") == 0) item = webkit_back_forward_list_get_back_item(list);
+    if (strcmp(name, "preview_forward") == 0) item = webkit_back_forward_list_get_forward_item(list);
+    if (item) tab->history_uri = g_strdup(webkit_back_forward_list_item_get_uri(item));
+    else if (url && strcmp(name, "preview_navigate") == 0) {
+        const char *current = webkit_web_view_get_uri(tab->web);
+        if (current && strcspn(current, "#") == strcspn(url, "#") &&
+            !strncmp(current, url, strcspn(url, "#")) && strcmp(current, url))
+            tab->history_uri = g_strdup(url);
     }
     // The tab finishes the slot reply on every path, so ctx needs no tab reference.
     NavCtx *ctx = g_new0(NavCtx, 1);
