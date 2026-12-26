@@ -147,7 +147,7 @@ const CHANGE: &str = "const root = document.getElementById('root'), before = sha
   const rand = n => Math.floor(Math.random() * n), pick = list => list[rand(list.length)];
   for (let i = 1 + rand(6); i--;) {
     const node = pick(pool), target = pick([root, ...pool]), n = rand(1000);
-    switch (rand(10)) {
+    switch (rand(14)) {
       case 0: case 1: { const el = document.createElement(pick(['div','p','span','b','i'])); if (rand(2)) el.id = 'n' + n; if (rand(2)) el.textContent = 't' + n; pool.push(el); target.appendChild(el); break; }
       case 2: case 3: if (!node.contains(target)) target.insertBefore(node, pick([null, ...target.childNodes])); break;
       case 4: node.remove(); break;
@@ -155,6 +155,10 @@ const CHANGE: &str = "const root = document.getElementById('root'), before = sha
       case 6: if (rand(3)) node.setAttribute('data-n', n); else node.removeAttribute('data-n'); break;
       case 7: node.innerHTML = '<u>h' + n + '</u>' + (rand(2) ? 'x' : '<s></s>'); if (rand(2)) pool.push(node.firstChild); break;
       case 8: node.append('a' + n, 'b'); break;
+      case 10: node.className = 'item' + n; node.id = 'n' + n; break;
+      case 11: if (node.parentNode) node.replaceWith(node); break;
+      case 12: if (!node.contains(target)) target.replaceChildren(node,node); break;
+      case 13: node.style.setProperty('--Size', n+'px'); break;
       case 9: node.style.width = n + 'px'; if (rand(2)) node.style.height = '2px'; break;
     }
   }
@@ -577,31 +581,30 @@ fn text_a_script_puts_straight_into_a_table_row_is_laid_out() {
 
 #[test]
 fn textarea_typing_appends_and_replays() {
-    let mut e = page_with("<textarea id=q>start</textarea>");
-    for text in [" one", "\ntwo"] {
-        let action = json!({"action":"type","locator":"#q","text":text});
-        assert_eq!(e.call("preview_act", &action)["value"], true);
+    for mask in 0..8 {
+        let mut e = page_with("<textarea id=q>start</textarea>");
+        let mut expected = String::from("start");
+        for (i, text) in [" café", "\n東京", "<b>&"].iter().enumerate() {
+            let clear = mask & (1 << i) != 0;
+            if clear {
+                expected.clear();
+            }
+            expected.push_str(text);
+            let action = json!({"action":"type","locator":"#q","text":text,"clear":clear});
+            assert_eq!(e.call("preview_act", &action)["value"], true);
+        }
+        assert_eq!(
+            e.call("tab_fork", &json!({"newTabId":"copy"}))["forkedFrom"],
+            "default"
+        );
+        for tab in ["default", "copy"] {
+            let r = e.call(
+                "preview_evaluate",
+                &json!({"expression":"document.querySelector('#q').value","tabId":tab}),
+            );
+            assert_eq!(r["value"], expected, "{mask}: {tab}");
+        }
     }
-    assert_eq!(
-        e.call("tab_fork", &json!({"newTabId":"copy"}))["forkedFrom"],
-        "default"
-    );
-    let read = "document.querySelector('#q').value";
-    assert_eq!(
-        e.call(
-            "preview_evaluate",
-            &json!({"expression":read,"tabId":"copy"})
-        )["value"],
-        "start one\ntwo"
-    );
-    e.call(
-        "preview_act",
-        &json!({"action":"type","locator":"#q","text":"new","clear":true}),
-    );
-    assert_eq!(
-        e.call("preview_evaluate", &json!({"expression":read}))["value"],
-        "new"
-    );
 }
 
 #[test]
@@ -612,10 +615,12 @@ fn idle_tab_frame_survives_history_eviction() {
         "preview_open",
         &json!({"tabId":"idle","url":"about:blank","clock":"manual"}),
     );
+    let id = e.call("scene_query", &json!({"tabId":"idle"}))["sceneId"].clone();
     for _ in 0..=MAX_SCENES {
         assert!(step(&mut e, 1.)["error"].is_null());
+        assert!(e.scenes.len() <= MAX_SCENES);
+        assert!(e.frame(id.as_str().unwrap()).is_some());
     }
-    let id = e.call("scene_query", &json!({"tabId":"idle"}))["sceneId"].clone();
     let diff = json!({"fromSceneId":id,"toSceneId":id});
     assert_eq!(e.call("scene_diff", &diff)["changed"], false);
     assert!(e.call("scene_render", &json!({"sceneId":old}))["error"].is_string());
@@ -686,6 +691,74 @@ fn password_values_stay_out_of_snapshots_and_queries() {
                 .to_string()
                 .contains("private-text"),
             "{tool}"
+        );
+    }
+}
+
+#[test]
+fn split_clock_steps_preserve_timer_order_on_replay() {
+    for seed in 0..12 {
+        let mut e = page_with("<p></p>");
+        let mut due = vec![];
+        for i in 0..8 {
+            due.push(((seed + i * i) % 5, i));
+        }
+        let delays: Vec<_> = due.iter().map(|(d, _)| *d as f64 / 8.).collect();
+        turns(
+            &mut e,
+            &[&format!(
+                "globalThis.fired = [];
+            const timers = {}.map((d,i)=>setTimeout(n=>fired.push(n),d,i));
+            clearTimeout(timers[{}]);",
+                json!(delays),
+                seed % 8
+            )],
+        );
+        assert_eq!(
+            e.call("tab_fork", &json!({"newTabId":"split"}))["forkedFrom"],
+            "default"
+        );
+        let cut = (seed % 9) as f64 / 8.;
+        for delta in [cut, 1. - cut] {
+            let r = e.call(
+                "clock_step",
+                &json!({"tabId":"split","mode":"manual","deltaMs":delta}),
+            );
+            assert!(r["error"].is_null(), "{seed}: {r}");
+        }
+        assert_eq!(step(&mut e, 1.)["timersFired"], 7);
+        due.sort();
+        let order: Vec<_> = due
+            .into_iter()
+            .map(|(_, i)| i)
+            .filter(|i| *i != seed % 8)
+            .collect();
+        for tab in ["default", "split"] {
+            let r = e.call(
+                "preview_evaluate",
+                &json!({"tabId":tab,"expression":"fired"}),
+            );
+            assert_eq!(r["value"], json!(order), "{seed}: {tab}");
+        }
+    }
+}
+
+#[test]
+fn each_equal_deadline_timer_gets_a_microtask_checkpoint() {
+    for time in [0., 0.125, 1., 25.] {
+        let mut e = page_with("<p></p>");
+        turns(
+            &mut e,
+            &[&format!(
+                "globalThis.log=[];
+            setTimeout(()=>Promise.resolve().then(()=>log.push('microtask')),{time});
+            setTimeout(()=>log.push('second'),{time});"
+            )],
+        );
+        assert_eq!(step(&mut e, time)["timersFired"], 2);
+        assert_eq!(
+            turns(&mut e, &["return log"]),
+            json!(["microtask", "second"])
         );
     }
 }

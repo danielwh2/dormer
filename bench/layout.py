@@ -99,10 +99,10 @@ def pages():
         yield 'page-'+path.stem, path.read_text()
 
 
-def compare(call, chrome, root, name, html):
+def compare(call, chrome, root, name, html, width, height):
     page = root/(name+'.html')
     page.write_text(html)
-    args = dict(url='kit://app/'+page.name, root=str(root), width=800, height=450)
+    args = dict(url='kit://app/'+page.name, root=str(root), width=width, height=height)
     scroll = 110 if name == 'scroll' else 0
     expression = MEASURE.replace('SCROLL', str(scroll))
     assert call('preview_open', backend='scene', clock='manual', **args)['backend']=='scene'
@@ -195,13 +195,13 @@ def react(root):
                 dylib_sha256=digest('build/libdormer.dylib'), max_css_px=results)
 
 
-def run(chrome_type):
+def run(chrome_type, width=800, height=450):
     with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as profile:
         with closing(chrome_type('about:blank', profile, 1)) as chrome:
             # Emulated 2x keeps text rows on CSS pixels. A real 2x scale rounds them to device pixels.
-            chrome.cdp('Emulation.setDeviceMetricsOverride', width=800, height=450, deviceScaleFactor=2, mobile=False)
+            chrome.cdp('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=2, mobile=False)
             call = binding()
-            results = {name:compare(call, chrome, Path(directory).resolve(), name, html)
+            results = {name:compare(call, chrome, Path(directory).resolve(), name, html, width, height)
                        for name,html in [*fixtures(), *pages()]}
             assert all(max(r['wk'],r['chromium'])<=1 for r in results.values()), results
             return results
@@ -209,8 +209,15 @@ def run(chrome_type):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--responsive', action='store_true', help='check phone, tablet and desktop widths')
     parser.add_argument('--react', type=Path, help='temporary fixture from tests/react.mjs')
     args = parser.parse_args()
     root = args.react.resolve() if args.react else None
     from run import Chrome
-    print(json.dumps(react(root) if root else run(Chrome),indent=2))
+    if args.responsive:
+        for w,h in [(320,568),(390,844),(768,1024),(800,450),(1024,768),(1440,900)]:
+            results = run(Chrome,w,h)
+            print(w,h,len(results),sum(r['nodes'] for r in results.values()),
+                  max(r['wk'] for r in results.values()),max(r['chromium'] for r in results.values()))
+    else:
+        print(json.dumps(react(root) if root else run(Chrome),indent=2))

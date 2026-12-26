@@ -123,7 +123,17 @@ pub fn build_scene_with_transitions(
                         let Some(m) = ctx else { return Size::ZERO };
                         if m.is_input {
                             return Size {
-                                width: known.width.unwrap_or(140.0),
+                                // A percentage control does not impose its default width
+                                // while its parent is measuring the intrinsic minimum.
+                                width: known.width.unwrap_or(
+                                    if style.size.width.into_raw().uses_percentage()
+                                        && matches!(available.width, AvailableSpace::MinContent)
+                                    {
+                                        0.0
+                                    } else {
+                                        140.0
+                                    },
+                                ),
                                 height: known.height.unwrap_or(26.0),
                             };
                         }
@@ -145,12 +155,13 @@ pub fn build_scene_with_transitions(
                             m.line_height,
                         );
                         Size {
-                            // Wrapped text takes a whole pixel, so its rounded box breaks
-                            // the lines in the same places again. Other text is exact.
-                            width: known.width.unwrap_or(if wrapped.soft_wrapped {
-                                wrapped.max_line_width.ceil()
-                            } else {
-                                wrapped.max_line_width
+                            // A wrapped fit-content item fills the available line,
+                            // even when its longest individual word is shorter.
+                            width: known.width.unwrap_or(match available.width {
+                                AvailableSpace::Definite(w) if wrapped.soft_wrapped => {
+                                    w.max(wrapped.max_line_width)
+                                }
+                                _ => wrapped.max_line_width,
                             }),
                             height: known.height.unwrap_or(wrapped.total_height),
                         }
@@ -159,7 +170,10 @@ pub fn build_scene_with_transitions(
             })
             .expect("valid taffy root")
     };
-    size_tables(input.dom, &styles, &mut taffy, &dom_to_taffy, &mut measure);
+    if styles.values().any(|s| s.display == DisplayMode::Table) {
+        measure(&mut taffy, canvas, avail);
+        size_tables(input.dom, &styles, &mut taffy, &dom_to_taffy, &mut measure);
+    }
     measure(&mut taffy, canvas, avail);
     // For a non-replaced box with visible overflow, a preferred aspect ratio
     // cannot shrink the automatic minimum height below its content. Taffy
@@ -719,6 +733,9 @@ fn size_tables(
     tables.sort_by_key(|&id| (std::cmp::Reverse(depth(id)), id));
     for table in tables {
         let style = &styles[&table];
+        let available = taffy
+            .unrounded_layout(dom_to_taffy[&table])
+            .content_box_width();
         let rows: Vec<NodeId> = dom.nodes[table]
             .children
             .iter()
@@ -731,9 +748,11 @@ fn size_tables(
             })
             .filter(|row| shown(row, DisplayMode::TableRow) && dom_to_taffy.contains_key(row))
             .collect();
-        // (row, column, columns spanned, cell)
+        let gap = if style.border_collapse { 0.0 } else { 2.0 };
+        // (row, column, columns spanned, cell, minimum, preferred)
         let mut cells = Vec::new();
         let mut columns: Vec<f32> = Vec::new();
+        let mut minima: Vec<f32> = Vec::new();
         for (r, row) in rows.iter().enumerate() {
             let mut column = 0;
             for cell in &dom.nodes[*row].children {
@@ -754,26 +773,33 @@ fn size_tables(
                 let width = taffy.unrounded_layout(node).size.width;
                 if columns.len() < column + span {
                     columns.resize(column + span, 0.0);
+                    minima.resize(column + span, 0.0);
                 }
+                measure(taffy, node, Size::MIN_CONTENT);
+                let minimum = taffy.unrounded_layout(node).size.width;
                 if span == 1 {
                     columns[column] = columns[column].max(width);
+                    minima[column] = minima[column].max(minimum);
                 }
-                cells.push((r, column, span, *cell, width));
+                cells.push((r, column, span, *cell, minimum, width));
                 column += span;
             }
         }
-        for &(_, column, span, _, width) in &cells {
-            let spanned = &mut columns[column..column + span];
-            let short = (width - spanned.iter().sum::<f32>()) / span as f32;
-            if span > 1 && short > 0.0 {
-                spanned.iter_mut().for_each(|w| *w += short);
+        for &(_, column, span, _, minimum, width) in &cells {
+            if span == 1 {
+                continue;
+            }
+            for (tracks, required) in [(&mut minima, minimum), (&mut columns, width)] {
+                let spanned = &mut tracks[column..column + span];
+                let used = spanned.iter().sum::<f32>() + gap * (span - 1) as f32;
+                let extra = (required - used).max(0.) / span as f32;
+                spanned.iter_mut().for_each(|w| *w += extra);
             }
         }
-        let gap = if style.border_collapse { 0.0 } else { 2.0 };
         let edge = |on: bool| LengthPercentageAuto::length(if on { gap } else { 0.0 });
         let mut shared = vec![0.0_f32; rows.len()];
         let mut overlap = vec![0.0_f32; columns.len()];
-        for &(r, column, span, cell, _) in &cells {
+        for &(r, column, span, cell, ..) in &cells {
             let node = dom_to_taffy[&cell];
             let mut placed = taffy.style(node).expect("cell style").clone();
             placed.grid_column = Line {
@@ -801,8 +827,20 @@ fn size_tables(
             }
             taffy.set_style(node, placed).expect("place cell");
         }
-        for (width, over) in columns.iter_mut().zip(overlap) {
-            *width = (*width - over).max(1.0);
+        for ((width, minimum), over) in columns.iter_mut().zip(&mut minima).zip(overlap) {
+            *minimum = (*minimum - over).max(0.0);
+            *width = (*width - over).max(1.0).max(*minimum);
+        }
+        let spacing = gap * (columns.len() + 1) as f32;
+        let min = minima.iter().sum::<f32>() + spacing;
+        let max = columns.iter().sum::<f32>() + spacing;
+        // Interpolate the same min/max tracks for every row. Independent fr
+        // tracks otherwise let each row shrink around different long words.
+        if available < max && min < max {
+            let ratio = ((available - min) / (max - min)).max(0.0);
+            for (width, minimum) in columns.iter_mut().zip(minima) {
+                *width = minimum + ratio * (*width - minimum);
+            }
         }
         for (r, row) in rows.iter().enumerate() {
             let node = dom_to_taffy[row];
@@ -817,7 +855,7 @@ fn size_tables(
             };
             taffy.set_style(node, grid).expect("size row");
         }
-        if style.width == LengthVal::Auto {
+        if style.min_width == LengthVal::Auto || style.width == LengthVal::Auto {
             // Without a width a table is as wide as its content, or as its container if smaller.
             let around = if style.border_box {
                 style.padding[1] + style.padding[3] + style.border_width[1] + style.border_width[3]
@@ -826,8 +864,12 @@ fn size_tables(
             };
             let node = dom_to_taffy[&table];
             let mut fit = taffy.style(node).expect("table style").clone();
-            let content = columns.iter().sum::<f32>() + gap * (columns.len() + 1) as f32;
-            fit.max_size.width = LengthPercentageAuto::length((content + around).ceil());
+            if style.min_width == LengthVal::Auto {
+                fit.min_size.width = LengthPercentageAuto::length(min + around);
+            }
+            if style.width == LengthVal::Auto {
+                fit.max_size.width = LengthPercentageAuto::length((max + around).ceil());
+            }
             taffy.set_style(node, fit).expect("size table");
         }
     }
@@ -2493,6 +2535,56 @@ article{border-radius:8px;padding:12px;background:linear-gradient(125deg,#4573ac
             ("#e", 0.0),
         ] {
             assert_eq!(rect(&frame, key)[0], x, "{key}");
+        }
+    }
+
+    #[test]
+    fn narrow_columns_share_space_and_wrap_at_hyphens() {
+        for span in 2..=5 {
+            let cells = "<td>a</td>".repeat(span);
+            let f=styled_frame(&format!("<table id=t><tr><td colspan={span}>UnbreakableWord</td></tr><tr>{cells}</tr></table>"),"table{width:24px;border-collapse:collapse}",300.);
+            assert!(size(&f, "#t").0 > 80.);
+        }
+        for width in [212, 240, 288, 311] {
+            let frame = styled_frame(
+                "<main><div id=a><input></div><div id=b><input></div></main><p id=h>Sign-ups</p>
+                 <table><tr><td id=c>INV-1042</td><td>two part customer name</td></tr>
+                 <tr><td id=d>1</td><td>other</td></tr></table>",
+                "body{margin:0}main{display:flex}main div{flex:1}input,table{width:100%}
+                 input{box-sizing:border-box}p{font:16px system-ui;width:46px}td{padding:10px}",
+                width as f32,
+            );
+            assert_eq!(size(&frame, "#a").0 + size(&frame, "#b").0, width as f32);
+            assert_eq!(lines(&frame, "#h"), ["Sign-", "ups"]);
+            assert_eq!(size(&frame, "#c").0, size(&frame, "#d").0);
+        }
+    }
+
+    #[test]
+    fn flex_and_whitespace_equivalences_hold_at_fractional_widths() {
+        for n in 1..=16 {
+            let width = 140.0 + n as f32 * 9.25;
+            let grow = 1 + n % 4;
+            let render = |flex: &str, space: &str| {
+                styled_frame(
+                &format!("<div><p id=a>wide{space}words{space}wrap</p><p id=b>b</p></div>"),
+                &format!("body,p{{margin:0}}div{{display:flex;gap:3px}}p{{min-width:0;flex:1;line-height:17.5px;padding-left:0.4px}}#a{{flex:{flex};border-right:1px solid}}"),width)
+            };
+            let short = render(&grow.to_string(), "\n  ");
+            let long = render(&format!("{grow} 1 0%"), " ");
+            for key in ["#a", "#b"] {
+                assert_eq!(rect(&short, key), rect(&long, key));
+                assert_eq!(lines(&short, key), lines(&long, key));
+                let node = short
+                    .nodes
+                    .iter()
+                    .find(|node| node.node_key == key)
+                    .unwrap();
+                assert_eq!(
+                    painted_lines(&short, node.id).len(),
+                    node.text.as_ref().unwrap().lines
+                );
+            }
         }
     }
 

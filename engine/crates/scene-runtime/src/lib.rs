@@ -446,7 +446,7 @@ impl SceneTab {
             // Commit timer mutations where they occur. Only the requested sample
             // runs requestAnimationFrame, even across several timer boundaries.
             let start = Instant::now();
-            while let Some(due) = self.next_timer_ms.filter(|due| *due < tick_end) {
+            while let Some(due) = self.next_timer_ms.filter(|due| *due <= tick_end) {
                 let spent = fired >= 10000 || start.elapsed() > Duration::from_secs(2);
                 if spent && *mode == ClockMode::Live && due > self.clock_ms {
                     // A long idle gap is not a page failure. Commit the time reached and skip

@@ -1395,6 +1395,7 @@ dependencies = [
  "core-foundation-sys",
  "getrandom",
  "icu_locale_core",
+ "libc",
  "rquickjs",
  "serde_json",
  "unicode-segmentation",

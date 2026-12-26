@@ -111,11 +111,48 @@ pub struct QuickJsEngine {
 struct Budget {
     interrupt: Cell<Instant>,
     hard_stop: Cell<Instant>,
+    boot_cpu_stop: Cell<Option<Duration>>,
 }
 
 #[cfg(feature = "quickjs")]
 impl Budget {
+    fn thread_cpu() -> Option<Duration> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let mut time = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // The OS fills a writable timespec for the thread running this VM.
+            if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+                return Some(Duration::new(time.tv_sec as u64, time.tv_nsec as u32));
+            }
+        }
+        None
+    }
+
+    // Consult the CPU clock only when the wall deadline expires. A background
+    // thread can be descheduled during startup, but the graph still has a hard stop.
+    fn expired(&self) -> bool {
+        let now = Instant::now();
+        if now < self.interrupt.get() {
+            return false;
+        }
+        if now < self.hard_stop.get() {
+            if let Some(left) = self
+                .boot_cpu_stop
+                .get()
+                .and_then(|stop| stop.checked_sub(Self::thread_cpu()?))
+            {
+                self.interrupt.set((now + left).min(self.hard_stop.get()));
+                return left.is_zero();
+            }
+        }
+        true
+    }
+
     fn start(&self, module: bool) {
+        self.boot_cpu_stop.set(None);
         let stop = Instant::now()
             + if module {
                 Duration::from_secs(2)
@@ -132,7 +169,15 @@ impl Budget {
         let start = Instant::now();
         let stop = self.hard_stop.get();
         let deadline = self.interrupt.replace(stop);
+        let cpu = self.boot_cpu_stop.take();
+        let before = cpu.and_then(|_| Self::thread_cpu());
         let result = load();
+        self.boot_cpu_stop.set(cpu.map(|limit| {
+            let spent = before
+                .zip(Self::thread_cpu())
+                .map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
+            limit + spent
+        }));
         self.interrupt.set((deadline + start.elapsed()).min(stop));
         result
     }
@@ -383,11 +428,10 @@ impl QuickJsEngine {
         let budget = Rc::new(Budget {
             interrupt: Cell::new(Instant::now()),
             hard_stop: Cell::new(Instant::now()),
+            boot_cpu_stop: Cell::new(None),
         });
         let timer = budget.clone();
-        rt.set_interrupt_handler(Some(Box::new(move || {
-            Instant::now() >= timer.interrupt.get()
-        })));
+        rt.set_interrupt_handler(Some(Box::new(move || timer.expired())));
         Ok(Self {
             rt,
             ctx,
@@ -428,6 +472,11 @@ impl QuickJsEngine {
                 self.budget
                     .interrupt
                     .set((Instant::now() + execution).min(self.budget.hard_stop.get()));
+                if boot {
+                    self.budget
+                        .boot_cpu_stop
+                        .set(Budget::thread_cpu().map(|time| time + execution));
+                }
                 entry.eval().map_err(js_error)?.1.into_value()
             } else {
                 // Classic scripts are not strict unless they say so. Modules always are.
@@ -469,7 +518,7 @@ impl QuickJsEngine {
                     "QuickJS out of memory ({} MiB heap limit)",
                     heap.malloc_limit / (1024 * 1024)
                 )
-            } else if Instant::now() >= self.budget.interrupt.get() {
+            } else if self.budget.expired() {
                 format!(
                     "QuickJS execution exceeded {} ms ({error})",
                     execution.as_millis()
@@ -782,6 +831,25 @@ mod tests {
             js.eval("timeout.reason.name", 50.0).unwrap().value,
             "TimeoutError"
         );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn rooted_graph_does_not_spend_script_cpu_on_blocked_time() {
+        let mut js = make_engine().unwrap();
+        js.bind_module_loader(Box::new(|_, _| Err("No imports".into())))
+            .unwrap();
+        js.bind_text(Box::new(|_| {
+            std::thread::sleep(MODULE_INIT_BUDGET + Duration::from_millis(25));
+            Some("ready".into())
+        }))
+        .unwrap();
+        js.module(
+            "kit://app/main.js",
+            "__dormerText(0); for(let i=0; i<50000; i++) {}",
+            0.0,
+        )
+        .unwrap();
     }
 
     #[test]

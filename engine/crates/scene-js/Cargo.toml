@@ -7,9 +7,10 @@ license.workspace = true
 [features]
 default = ["quickjs"]
 javascriptcore = ["quickjs", "dep:cc"]
-quickjs = ["dep:rquickjs", "dep:getrandom", "dep:url", "dep:unicode-segmentation", "dep:icu_locale_core"]
+quickjs = ["dep:rquickjs", "dep:libc", "dep:getrandom", "dep:url", "dep:unicode-segmentation", "dep:icu_locale_core"]
 
 [dependencies]
+libc = { version = "0.2", optional = true }
 getrandom = { version = "0.4", optional = true }
 icu_locale_core = { version = "2.4", features = ["alloc"], optional = true }
 rquickjs = { version = "0.15", features = ["loader", "array-buffer"], optional = true }

@@ -4,7 +4,10 @@ import contextlib
 import functools
 import http.server
 import json
+import random
 from pathlib import Path
+import sys
+from fractions import Fraction
 import struct
 import subprocess
 import tempfile
@@ -12,6 +15,9 @@ import threading
 import uuid
 
 from browser_v2 import browser_v2, concurrent, ordering
+from properties import byte_ranges, dom_edits
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bench'))
+from frames import exact
 
 
 def run(*args):
@@ -139,6 +145,7 @@ def browser(call, directory, url):
                                    ('bytes=999999-',416,0),('bytes=2-1',416,0),('bytes=0-3,5-6',416,0)]:
         result = evaluate("fetch('/data.bin',{headers:{Range:'"+header+"'}}).then(async r=>[r.status,(await r.arrayBuffer()).byteLength])")
         assert result == [status,length], (header,result)
+    byte_ranges(evaluate, directory)
     assert evaluate("fetch('/outside.txt').then(r=>r.status)") == 404
     trace = call('preview_trace', clear=True)
     assert trace['networkEntries'] and any(e['text']=='pressed' for e in trace['consoleEntries'])
@@ -184,7 +191,7 @@ def media(call, tmp, clip):
     sheet = call('film_frames',path=path,seconds=[1,0,1],columns=3,maxSize=160)
     assert sheet['screenshot']['width']==480 and sheet['text'].startswith('1.000 s, 0.000 s')
     # Every frame is brighter than the one before. A skipped reference or wrong keyframe changes a tile.
-    order = [47,3,31,9,10,58,22,0]
+    order = random.Random(47).sample([0,3,14,15,16,29,30,31,44,45,46,58],8)
     for codec in ('libx264','libx265'):
         ramp = str(tmp/(codec+'.mp4'))
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=s=640x360:r=30:d=2,geq=lum=16+N*3:cb=128:cr=128',
@@ -193,28 +200,36 @@ def media(call, tmp, clip):
             check=True,timeout=30)
         # A repeated time takes AVFoundation's general path. Both paths must agree.
         seen = []
-        for frames in (order,[*order,47]):
+        for frames in (order,[*order,order[0]]):
             data = base64.b64decode(call('film_frames',path=ramp,frames=frames,columns=9,maxSize=160)['screenshot']['data'])
             pixels = subprocess.check_output(['ffmpeg','-v','error','-i','pipe:0','-vf','format=gray','-f','rawvideo','-'],
                                              input=data,timeout=10)
-            seen.append([pixels[45*len(frames)*160+i*160+80] for i in range(len(order))])
+            seen.append([pixels[45*len(frames)*160+i*160+80] for i in range(len(frames))])
         ranked = [t for _,t in sorted(zip(order,seen[0]))]
-        assert seen[0] == seen[1] and all(a < b for a,b in zip(ranked,ranked[1:])), (codec,seen)
+        assert seen[1] == [*seen[0], seen[0][0]] and all(a < b for a,b in zip(ranked,ranked[1:])), (codec,seen)
     # A frame number is that frame at every common rate. Eight grey levels repeat, one per frame.
     for rate in ('24000/1001','25','30000/1001','30','50','60000/1001'):
         steps = str(tmp/(rate.replace('/','_')+'.mp4'))
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',f"color=s=320x180:r={rate}:d=5,geq=lum='16+mod(N,8)*28':cb=128:cr=128",
             '-c:v','libx264','-g','30','-bf','2','-pix_fmt','yuv420p',steps],check=True,timeout=30)
-        last = round(5*eval(rate))-1
-        wanted = [0,1,2,3,7,23,59,100,101,last-1,last]
+        last = round(5*Fraction(rate))-1
+        # Probe both neighbours of every GOP boundary, including fractional frame rates.
+        wanted = sorted({0,1,2,3,7,23,59,100,101,last-1,last} |
+                        {n+i for n in range(30,last,30) for i in (-1,0,1) if n+i<=last})
         shown = [round(center_gray(call('film_frames',path=steps,frames=[n])['screenshot'])/32.6) for n in wanted]
         assert shown == [n%8 for n in wanted], (rate,wanted,shown)
         call('film_frames',path=steps,frames=[last+1],fail=True)
+        if rate=='30':
+            for n in (1, 10, 27):
+                still = tmp/f'step-{n}.png'
+                call('film_frames',path=steps,frames=[n],output=str(still))
+                exact(still, steps, [n/30])
     # 10-bit video keeps its depth. The fast 8-bit decoder must leave it to the image generator.
     deep = str(tmp/'deep.mp4')
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=30:d=1','-c:v','libx265','-x265-params','log-level=none',
         '-pix_fmt','yuv420p10le','-tag:v','hvc1',deep],check=True,timeout=30)
-    assert base64.b64decode(call('film_frames',path=deep,frames=[20])['screenshot']['data'])[24] == 16
+    for number in (0, 1, 20, 29):
+        assert base64.b64decode(call('film_frames',path=deep,frames=[number])['screenshot']['data'])[24] == 16
     out = str(tmp/'sheet.png')
     call('film_frames',path=path,count=4,output=out)
     assert cli('media_probe',path=out)['type']=='image'
@@ -452,6 +467,7 @@ def main():
             assert 'closed' in run('build/embed',url)
             browser(server.call,root,url)
             browser_v2(server,root,url)
+            dom_edits(server.call)
             concurrent(url,Handler.gate)
             ordering()
             scene_concurrency()
