@@ -101,6 +101,8 @@ def main():
             '-Iinclude', '-Llib', '-ldormer', '-Wl,-rpath,@loader_path/lib', '-o', 'catalog')
         assert json.loads(run(package, './catalog')) == catalog
         check_scene(package)
+        run(package, sys.executable, '-B', Path(__file__).with_name('worker.py').resolve(),
+            env=dict(os.environ, DORMER_TEST_SDK=str(package)))
         output = tmp / 'web capture.png'
         with site(public) as url:
             check_python(package, url, output, catalog)
@@ -120,8 +122,11 @@ def main():
         assert run(package, 'node', 'examples/session.mts').strip() == 'one, two'
         assert all(item['_meta']['version'] == (3 if item['_meta']['capability'] == 'scene' else 2) for item in catalog)
         print('Extracted CLI, C, Python, Rust, Node, TypeScript and MCP passed', flush=True)
-        desktop = run(package, 'swift', 'run', '--jobs', os.environ.get('JOBS', '2'), '--package-path', 'examples/Desktop',
-                      '-c', 'release', 'Desktop', '--check')
+        # Cold Swift module compilation can exceed the client's runtime deadline.
+        options = ['--package-path', 'examples/Desktop', '-c', 'release']
+        subprocess.run(['swift', 'build', '--jobs', os.environ.get('JOBS', '2'), *options],
+                       cwd=package, timeout=600, check=True)
+        desktop = run(package, 'swift', 'run', '--skip-build', *options, 'Desktop', '--check')
         assert 'Desktop embedding passed' in desktop
         print(desktop.strip())
 

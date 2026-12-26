@@ -75,7 +75,9 @@ Object SceneRustCall(NSString *name, Object args) {
     if (!needed) {
         size_t length = 0;
         dormer_scene_last_error(buf.mutableBytes, buf.length, &length);
-        return Failure(length ? Text(buf.bytes, MIN(length,buf.length)) : @"Scene FFI call failed");
+        NSString *reason = length ? Text(buf.bytes, MIN(length,buf.length)) : @"Scene FFI call failed";
+        if ([reason hasPrefix:@"Scene worker lost:"]) return Problem(@"worker_lost", reason);
+        return Failure(reason);
     }
     if (needed > buf.length) {
         buf.length = (NSUInteger)needed;

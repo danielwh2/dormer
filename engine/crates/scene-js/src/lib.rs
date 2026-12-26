@@ -14,6 +14,37 @@ const MODULE_INIT_BUDGET: Duration = Duration::from_millis(500);
 #[cfg(feature = "quickjs")]
 mod modules;
 
+#[cfg(all(feature = "javascriptcore", target_os = "macos"))]
+mod jsc;
+#[cfg(all(feature = "javascriptcore", target_os = "macos"))]
+pub use jsc::javascriptcore;
+
+#[cfg(feature = "quickjs")]
+fn parse_output(json_str: &str) -> Result<JsEvalOutput, String> {
+    if json_str.len() > 4 * 1024 * 1024 {
+        return Err("JavaScript output exceeds 4 MiB".into());
+    }
+    let parsed: Value = serde_json::from_str(json_str).map_err(|e| format!("js json: {e}"))?;
+    Ok(JsEvalOutput {
+        next_timer_ms: parsed.get("next_timer_ms").and_then(Value::as_f64),
+        value: parsed.get("value").cloned().unwrap_or(Value::Null),
+        ops: parsed
+            .get("ops")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        console: parsed
+            .get("console")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        timers_fired: parsed
+            .get("timers_fired")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
+    })
+}
+
 /// The value of an eval whose promise is still pending once microtasks drain.
 pub const PENDING_PROMISE: &str = r#"{"promise":"pending"}"#;
 
@@ -37,6 +68,9 @@ pub type LoadModule = Box<dyn Fn(&str, &str) -> Result<(String, String), String>
 
 pub trait JsEngine {
     fn uses_os_random(&self) -> bool;
+    fn supports_modules(&self) -> bool {
+        true
+    }
     fn bind_module_loader(&mut self, load: LoadModule) -> Result<(), String>;
     fn module(&mut self, url: &str, code: &str, clock_ms: f64) -> Result<JsEvalOutput, String>;
     fn bind_selector(&mut self, select: SelectNodes) -> Result<(), String>;
@@ -421,29 +455,7 @@ impl QuickJsEngine {
                 drain.call((value, 0))
             }
             .map_err(js_error)?;
-            if json_str.len() > 4 * 1024 * 1024 {
-                return Err("JavaScript output exceeds 4 MiB".into());
-            }
-            let parsed: Value =
-                serde_json::from_str(&json_str).map_err(|e| format!("js json: {e}"))?;
-            Ok(JsEvalOutput {
-                next_timer_ms: parsed.get("next_timer_ms").and_then(Value::as_f64),
-                value: parsed.get("value").cloned().unwrap_or(Value::Null),
-                ops: parsed
-                    .get("ops")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                console: parsed
-                    .get("console")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                timers_fired: parsed
-                    .get("timers_fired")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as usize,
-            })
+            parse_output(&json_str)
         });
         if module.is_some() && Instant::now() >= self.budget.hard_stop.get() {
             return Err("Module graph exceeded 2 seconds".into());

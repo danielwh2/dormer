@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod worker;
+
 use scene_runtime::EngineState;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -71,7 +74,22 @@ pub unsafe extern "C" fn dormer_scene_call(
             store_error("expected a JSON object");
             return 0;
         }
-        let reply = ENGINE.with_borrow_mut(|engine| engine.call(op, &parsed));
+        let local = || ENGINE.with_borrow_mut(|engine| engine.call(op, &parsed));
+        #[cfg(not(target_os = "macos"))]
+        let reply = local();
+        #[cfg(target_os = "macos")]
+        let reply = match std::env::var_os("DORMER_SCENE_WORKER") {
+            Some(path) if op != "scene_can_open" => {
+                match worker::call(path.as_ref(), op, &parsed) {
+                    Ok(reply) => reply,
+                    Err(e) => {
+                        store_error(&format!("Scene worker lost: {e}"));
+                        return 0;
+                    }
+                }
+            }
+            _ => local(),
+        };
         let encoded = match serde_json::to_vec(&reply) {
             Ok(b) => b,
             Err(e) => {

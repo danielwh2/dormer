@@ -152,6 +152,7 @@ make phase1      # Full verification, layout comparisons and benchmark receipts.
 
 ### Additional checks
 
+- `make test-worker` builds the optional [macOS Scene worker](sdk/README.md#optional-scene-worker-on-macos) and checks both QuickJS and JavaScriptCore through the C ABI. The SDK includes the helper in `bin/`.
 - `make test-metal` exercises GPU rendering, native embedding and the layout comparison on a Metal-capable Mac. It needs the Chromium headless shell and FFmpeg. `make GPU=1 package` checks the Metal path and writes `dist/Dormer-Metal-macos-arm64.zip` alongside the default SDK. Set `DORMER_SCENE_RENDERER=vello` in the application to select it. An ordinary build rejects Vello render requests. Run `make all` after a Metal build to restore the default CLI and library.
 - `make test-react REACT_ROOT=/absolute/project` uses Bun and that project’s installed React and ReactDOM packages. Add `HEXI=1` and point to Hexi’s built web project to exercise its ComposerSurface and production stylesheet. The check compares labels, frame IDs and rendered pixels before and after a state update on a replay fork. Add `COMPARE=1` with `HEXI=1` for WebKit and Chromium geometry checks over loopback at 390 and 800 CSS px.
 - `make test-wpt WPT_ROOT=/absolute/wpt` compares 18 static pages with the upstream pixel references from the [pinned WPT revision](https://github.com/web-platform-tests/wpt/tree/9d0d0984abf180c02278efbafcf68a5be0b24a98). Use a checkout at that revision containing the flexbox, grid, positioning and reference tests under `css/`.

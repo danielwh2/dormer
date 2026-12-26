@@ -115,6 +115,7 @@ def declarations(catalog):
 def assemble(package, work):
     build_swift(package, work)
     for target, source in {
+        'bin/dormer-worker': BUILD / 'dormer-worker',
         'bin/dormer': BUILD / 'dormer', 'include/dormer.h': BUILD / 'dormer.h',
         'lib/libdormer.dylib': BUILD / 'libdormer.dylib', 'lib/dormer.node': BUILD / 'dormer.node',
         'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',

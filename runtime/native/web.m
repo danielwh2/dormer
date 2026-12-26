@@ -9,7 +9,7 @@ void Append(NSMutableArray *events, id entry) {
 
 static NSMutableDictionary<NSString *,DMRTab *> *tabs;
 // Reservations live on the main thread so pending opens and forks count too.
-static NSMutableSet<NSString *> *sceneTabs;
+static NSMutableSet<NSString *> *sceneTabs, *pendingSceneTabs;
 // The borrowed WKWebView ABI remains separate. Scene draws only when requested
 // by an embedded host, from the same frame used by scene_query.
 extern IOSurfaceRef dormer_scene_copy_surface(const uint8_t *key, size_t len, uint8_t *stamp) CF_RETURNS_RETAINED;
@@ -70,11 +70,20 @@ uint64_t dormer_host_scene_view(const void *bytes, size_t length) {
 }
 
 static BOOL DMRCanAddTab(NSString *key) {
-    return !tabs[key] && ![sceneTabs containsObject:key] && tabs.count + sceneTabs.count < 32;
+    return !tabs[key] && ![sceneTabs containsObject:key] && ![pendingSceneTabs containsObject:key]
+        && tabs.count + sceneTabs.count + pendingSceneTabs.count < 32;
+}
+
+static void SubmitSceneCall(NSString *name, Object args, Reply done) {
+    SceneSubmit(^Object { return SceneRustCall(name,args); }, ^(Object result) {
+        // Pending opens may already be queued for the replacement worker.
+        if ([result[@"code"] isEqual:@"worker_lost"]) [sceneTabs removeAllObjects];
+        done(result);
+    });
 }
 
 static void WaitForScene(Object probe, double deadline, Reply done) {
-    SceneSubmit(^Object { return SceneRustCall(@"preview_wait_for",probe); }, ^(Object result) {
+    SubmitSceneCall(@"preview_wait_for",probe,^(Object result) {
         if (![result[@"code"] isEqual:@"timeout"] || ![result[@"clockMode"] isEqual:@"live"])
             return done(result);
         double left = deadline - NSProcessInfo.processInfo.systemUptime;
@@ -86,7 +95,7 @@ static void WaitForScene(Object probe, double deadline, Reply done) {
 }
 
 void DispatchScene(NSString *name, Object args, Reply done) {
-    if (Streaming() && [name isEqual:@"preview_wait_for"]) {
+    if ([name isEqual:@"preview_wait_for"] && (Streaming() || getenv("DORMER_SCENE_WORKER"))) {
         // The tab lane remains reserved, while the worker can serve unrelated tabs.
         NSMutableDictionary *probe = [args mutableCopy];
         probe[@"timeoutMs"] = @0;
@@ -97,11 +106,17 @@ void DispatchScene(NSString *name, Object args, Reply done) {
     NSString *newKey = [name isEqual:@"preview_open"] ? key : args[@"newTabId"];
     if (newKey) {
         if (!DMRCanAddTab(newKey)) return done(Failure(@"Duplicate tab or tab limit reached"));
-        if (!sceneTabs) sceneTabs = [NSMutableSet set];
-        [sceneTabs addObject:newKey];
+        if (!pendingSceneTabs) pendingSceneTabs = [NSMutableSet set];
+        [pendingSceneTabs addObject:newKey];
     }
-    SceneSubmit(^Object { return SceneRustCall(name,args); }, ^(Object result) {
-        if (newKey && (result[@"error"] || result[@"fallback"])) [sceneTabs removeObject:newKey];
+    SubmitSceneCall(name,args,^(Object result) {
+        if (newKey) {
+            [pendingSceneTabs removeObject:newKey];
+            if (!result[@"error"] && !result[@"fallback"]) {
+                if (!sceneTabs) sceneTabs = [NSMutableSet set];
+                [sceneTabs addObject:newKey];
+            }
+        }
         DMRSceneView *view = sceneViews[key];
         if ([name isEqual:@"preview_close"] && result[@"closed"]) {
             [sceneTabs removeObject:key];

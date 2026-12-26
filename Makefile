@@ -18,7 +18,14 @@ kernel:
 check:
 	$(BLOOD) check
 	$(BLOOD) lint
-test-scene: adapters check
+.PHONY: worker test-worker
+worker:
+	RUSTFLAGS="$(RUSTFLAGS) --remap-path-prefix=$(HOME)=/build" $(CARGO) build --manifest-path engine/Cargo.toml --release --locked -p scene-runtime --features worker --bin dormer-worker -j$(JOBS)
+	mkdir -p build
+	xcrun strip -S -x -o build/dormer-worker engine/target/release/dormer-worker
+test-worker: all worker
+	python3 -B tests/worker.py
+test-scene: adapters check test-worker
 	$(CARGO) test --manifest-path engine/Cargo.toml --locked --workspace -j$(JOBS)
 	BLOOD_NO_VERDICT_CACHE=1 $(BLOOD) test --release --all-reaching
 	build/abi
@@ -52,7 +59,7 @@ RUSTC ?= $(HOME)/.cargo/bin/rustc
 NODE_INCLUDE ?= $(shell node -p 'require("path").resolve(process.execPath,"../../include/node")')
 LINK = -Ibuild -Lbuild -ldormer -Wl,-rpath,@loader_path
 .PHONY: adapters package verify
-package: adapters
+package: adapters worker
 	BLOOD="$(BLOOD)" GPU="$(GPU)" python3 -B sdk/package.py
 verify: test package
 

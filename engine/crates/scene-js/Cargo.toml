@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 default = ["quickjs"]
+javascriptcore = ["quickjs", "dep:cc"]
 quickjs = ["dep:rquickjs", "dep:getrandom", "dep:url", "dep:unicode-segmentation", "dep:icu_locale_core"]
 
 [dependencies]
@@ -19,3 +20,6 @@ url = { version = "2.5.9", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
+
+[build-dependencies]
+cc = { version = "1", optional = true }

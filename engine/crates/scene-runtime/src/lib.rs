@@ -26,8 +26,11 @@ const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CACHED_PNG: usize = 4 * 1024 * 1024;
 const MAX_INLINE_PNG: usize = 24 * 1024 * 1024;
 
+type JsFactory = fn() -> Result<Box<dyn JsEngine>, String>;
+
 #[derive(Clone)]
 struct DocumentStart {
+    make_js: JsFactory,
     sheets: Arc<[(String, String)]>,
     scripts: Arc<[Script]>,
     dom: Arc<DomArena>,
@@ -264,7 +267,7 @@ impl SceneTab {
     // Static queries and forks need neither a JS heap nor a second layout pass.
     fn js(&mut self) -> Result<&mut dyn JsEngine, String> {
         if self.js.is_none() {
-            let mut js = make_engine()?;
+            let mut js = (self.start.make_js)()?;
             js.bind_parser(Box::new(|tag, html| {
                 let dom = DomArena::parse_fragment_html(&html, &tag).ok()?;
                 Some(json_children(&dom, dom.find_first_tag("html")?).to_string())
@@ -321,7 +324,7 @@ impl SceneTab {
             });
             if tag == "html" {
                 node["viewport"] = json!(self.viewport);
-                node["modulePreload"] = json!(self.local_root.is_some());
+                node["modulePreload"] = json!(self.local_root.is_some() && js.supports_modules());
             }
             nodes.push(node);
         }
@@ -631,6 +634,7 @@ struct CachedPng {
 }
 
 pub struct EngineState {
+    make_js: JsFactory,
     last_png: Option<CachedPng>,
     tabs: BTreeMap<String, SceneTab>,
     scenes: HashMap<String, Arc<SceneFrame>>,
@@ -646,12 +650,17 @@ impl Default for EngineState {
 
 impl EngineState {
     pub fn new() -> Self {
+        Self::with_js(make_engine, 0)
+    }
+
+    pub fn with_js(make_js: JsFactory, scene_seq: u64) -> Self {
         Self {
+            make_js,
             last_png: None,
             tabs: BTreeMap::new(),
             scenes: HashMap::new(),
             scene_order: VecDeque::new(),
-            scene_seq: 0,
+            scene_seq,
         }
     }
 
@@ -1022,6 +1031,7 @@ impl EngineState {
             &mut transitions,
         );
         let start = DocumentStart {
+            make_js: self.make_js,
             scripts: scripts.into(),
             sheets: sheets.into(),
             dom: Arc::new(dom),
@@ -1797,6 +1807,21 @@ fn open_root(root: &str) -> Result<File, String> {
     } else {
         root
     };
+    // The worker may read its granted directory but cannot open each ancestor.
+    // O_NOFOLLOW_ANY checks the entire path atomically on macOS.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if root.split('/').any(|p| matches!(p, "." | "..")) {
+            return Err("Invalid root path segment".into());
+        }
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_DIRECTORY)
+            .open(root)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
     open_beneath(File::open("/").map_err(|e| e.to_string())?, root, true)
 }
 
@@ -2080,6 +2105,15 @@ mod tests {
             .unwrap();
         symlink("next.html", root.join("link.html")).unwrap();
         symlink(".", root.join("sub")).unwrap();
+        symlink("root", temp.join("alias")).unwrap();
+        for path in [
+            temp.join("alias"),
+            temp.join("alias/sub"),
+            root.join(".."),
+            root.join("index.html"),
+        ] {
+            assert!(open_root(path.to_str().unwrap()).is_err(), "{path:?}");
+        }
         let mut e = EngineState::new();
         let request = json!({"url":"kit://app/features.html","root":root,"backend":"auto"});
         for html in [
