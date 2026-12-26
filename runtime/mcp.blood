@@ -29,7 +29,7 @@ priv fn route(request: std.json.Cursor, id: str, method: str) -> str needs { Nat
                 "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" => version.clone(),
                 _ => "2025-06-18",
             }
-            "{\"protocolVersion\":\"$selected\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-native-kit\",\"version\":\"2.0.0\"}}"
+            "{\"protocolVersion\":\"$selected\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"dormer\",\"version\":\"2.0.0\"}}"
         },
         "ping" => "{}",
         "tools/list" => "{\"tools\":${catalog()}}",

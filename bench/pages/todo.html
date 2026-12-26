@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tasks</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      font-family: system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 24px;
+      background: #f6f8fa;
+      color: #1f2328;
+    }
+    .app {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 20px;
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 10px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+      line-height: 32px;
+    }
+    .count {
+      margin: 0 0 16px;
+      color: #59636e;
+      font-size: 14px;
+      line-height: 20px;
+    }
+    .tasks {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .task {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 0;
+      border-top: 1px solid #eaeef2;
+    }
+    .box {
+      width: 18px;
+      height: 18px;
+      border: 2px solid #8c959f;
+      border-radius: 4px;
+    }
+    .task.done .box {
+      background: #1f883d;
+      border-color: #1f883d;
+    }
+    .task.done .name {
+      color: #8c959f;
+      text-decoration: line-through;
+    }
+    .name {
+      flex: 1;
+    }
+    .when {
+      font-size: 13px;
+      color: #59636e;
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <h1 id="title">Tasks</h1>
+    <p class="count" id="count"></p>
+    <ul class="tasks" id="tasks"></ul>
+  </div>
+
+  <script>
+    var tasks = [
+      { name: 'Write the release notes', when: 'Today', done: true },
+      { name: 'Reply to Priya about the invoice', when: 'Today', done: false },
+      { name: 'Book the venue', when: 'Friday', done: false },
+      { name: 'Renew the domain', when: 'Next week', done: true }
+    ];
+
+    function render() {
+      var list = document.getElementById('tasks');
+      list.innerHTML = '';
+      tasks.forEach(function (task, index) {
+        var item = document.createElement('li');
+        item.className = 'task' + (task.done ? ' done' : '');
+        item.id = 'task-' + index;
+
+        var box = document.createElement('span');
+        box.className = 'box';
+        box.id = 'box-' + index;
+
+        var name = document.createElement('span');
+        name.className = 'name';
+        name.id = 'name-' + index;
+        name.textContent = task.name;
+
+        var when = document.createElement('span');
+        when.className = 'when';
+        when.id = 'when-' + index;
+        when.textContent = task.when;
+
+        item.appendChild(box);
+        item.appendChild(name);
+        item.appendChild(when);
+        item.addEventListener('click', function () {
+          task.done = !task.done;
+          render();
+        });
+        list.appendChild(item);
+      });
+      var left = tasks.filter(function (task) { return !task.done; }).length;
+      document.getElementById('count').textContent = left + ' of ' + tasks.length + ' left';
+    }
+
+    document.addEventListener('DOMContentLoaded', render);
+  </script>
+</body>
+</html>

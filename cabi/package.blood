@@ -2,5 +2,5 @@ Package {
     name: "kit.cabi"
     caps: []
     deps: [Dep { name: "kit", allow_ffi: true }]
-    ffi: Ffi { symbols: ["bnk_*"] }
+    ffi: Ffi { symbols: ["dormer_*"] }
 }

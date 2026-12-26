@@ -1,0 +1,2721 @@
+{
+ "date": "2026-12-25",
+ "machine": "Apple M4 Pro, macOS 27.2.1",
+ "ffmpeg": "9.0.2",
+ "pyav": "15.1.0",
+ "chromium": "headless shell 159",
+ "binary_sha256": "da5b49becd87bbf990f5e7cdf9c3ffeba60d255106dafb1b5707e972c695ecd1",
+ "before_commit": "8deee3d",
+ "note": "before_* use the same clips, pages and harness on the build before this work. Milliseconds throughout. In video, each row names its run in 'attempt': Dormer rows are the last run on this build, and each rival setting is its fastest of four runs, one on the previous build and three on this one.",
+ "before_frames": {
+  "720 short": {
+   "frame cold": 79.9,
+   "frame warm": 19.7,
+   "sheet cold": 165.7,
+   "sheet warm": 91.9
+  },
+  "720 long": {
+   "frame cold": 81.4,
+   "frame warm": 20.3,
+   "sheet cold": 196.8,
+   "sheet warm": 117.2
+  },
+  "1080 short": {
+   "frame cold": 110.9,
+   "frame warm": 49.3,
+   "sheet cold": 227.9,
+   "sheet warm": 149.9
+  },
+  "1080 long": {
+   "frame cold": 110.6,
+   "frame warm": 49.7,
+   "sheet cold": 261.1,
+   "sheet warm": 183.6
+  },
+  "2160 short": {
+   "frame cold": 219.7,
+   "frame warm": 162.2,
+   "sheet cold": 576.4,
+   "sheet warm": 493.8
+  },
+  "2160 long": {
+   "frame cold": 224.5,
+   "frame warm": 160.5,
+   "sheet cold": 668.4,
+   "sheet warm": 599.0
+  }
+ },
+ "frames": [
+  {
+   "job": "frame",
+   "height": 720,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 78.018,
+   "best": "ffmpeg up_filter",
+   "best_ms": 49.75,
+   "ratio": 0.64,
+   "others": {
+    "ffmpeg software": 51.675,
+    "ffmpeg up_filter": 49.75,
+    "ffmpeg hardware": 148.507
+   },
+   "samples": {
+    "dormer": [
+     76.572,
+     80.501,
+     76.312,
+     79.402,
+     78.018
+    ],
+    "ffmpeg software": [
+     51.903,
+     55.475,
+     51.35,
+     51.675,
+     51.28
+    ],
+    "ffmpeg up_filter": [
+     49.542,
+     55.746,
+     49.75,
+     49.252,
+     49.865
+    ],
+    "ffmpeg hardware": [
+     148.235,
+     154.391,
+     148.507,
+     147.939,
+     148.617
+    ]
+   },
+   "ssim": {
+    "dormer": 0.988768,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 1.0
+   }
+  },
+  {
+   "job": "frame",
+   "height": 720,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 11.235,
+   "best": "libav 12 threads",
+   "best_ms": 21.85,
+   "ratio": 1.94,
+   "others": {
+    "libav 12 threads": 21.85,
+    "libav hardware": 38.522
+   },
+   "samples": {
+    "dormer": [
+     16.979,
+     11.226,
+     11.269,
+     11.235,
+     11.139
+    ],
+    "libav 12 threads": [
+     21.85,
+     21.954,
+     21.744,
+     21.886,
+     21.806
+    ],
+    "libav hardware": [
+     38.478,
+     39.187,
+     38.204,
+     38.68,
+     38.522
+    ]
+   },
+   "ssim": {
+    "dormer": 0.988768,
+    "libav 12 threads": 0.993558,
+    "libav hardware": 0.989049
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 720,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 114.191,
+   "best": "ffmpeg one_pass",
+   "best_ms": 121.709,
+   "ratio": 1.07,
+   "others": {
+    "ffmpeg seeks_2_threads": 240.123,
+    "ffmpeg seeks_1_thread": 461.592,
+    "ffmpeg one_pass": 121.709
+   },
+   "samples": {
+    "dormer": [
+     111.227,
+     115.754,
+     119.994,
+     114.191,
+     113.993
+    ],
+    "ffmpeg seeks_2_threads": [
+     238.624,
+     243.263,
+     228.995,
+     240.123,
+     242.939
+    ],
+    "ffmpeg seeks_1_thread": [
+     467.138,
+     460.304,
+     461.592,
+     458.782,
+     463.056
+    ],
+    "ffmpeg one_pass": [
+     121.428,
+     121.615,
+     122.885,
+     122.378,
+     121.709
+    ]
+   },
+   "ssim": {
+    "dormer": 0.956199,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0,
+    "ffmpeg one_pass": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 720,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 46.153,
+   "best": "libav 1 threads",
+   "best_ms": 76.267,
+   "ratio": 1.65,
+   "others": {
+    "libav 1 threads": 76.267,
+    "libav hardware": 135.247
+   },
+   "samples": {
+    "dormer": [
+     44.577,
+     46.822,
+     46.153,
+     43.372,
+     46.321
+    ],
+    "libav 1 threads": [
+     75.306,
+     76.267,
+     83.315,
+     76.283,
+     75.567
+    ],
+    "libav hardware": [
+     138.077,
+     134.96,
+     136.763,
+     135.247,
+     133.023
+    ]
+   },
+   "ssim": {
+    "dormer": 0.956199,
+    "libav 1 threads": 0.985061,
+    "libav hardware": 0.985061
+   }
+  },
+  {
+   "job": "frame",
+   "height": 720,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 79.803,
+   "best": "ffmpeg up_filter",
+   "best_ms": 50.236,
+   "ratio": 0.63,
+   "others": {
+    "ffmpeg software": 52.167,
+    "ffmpeg up_filter": 50.236,
+    "ffmpeg hardware": 150.068
+   },
+   "samples": {
+    "dormer": [
+     75.417,
+     79.803,
+     79.682,
+     80.599,
+     80.1
+    ],
+    "ffmpeg software": [
+     51.908,
+     52.167,
+     52.367,
+     52.571,
+     51.663
+    ],
+    "ffmpeg up_filter": [
+     50.236,
+     50.34,
+     50.391,
+     49.561,
+     49.627
+    ],
+    "ffmpeg hardware": [
+     150.068,
+     149.076,
+     152.043,
+     153.773,
+     148.996
+    ]
+   },
+   "ssim": {
+    "dormer": 0.988768,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 1.0
+   }
+  },
+  {
+   "job": "frame",
+   "height": 720,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 15.517,
+   "best": "libav 12 threads",
+   "best_ms": 22.113,
+   "ratio": 1.43,
+   "others": {
+    "libav 12 threads": 22.113,
+    "libav hardware": 38.854
+   },
+   "samples": {
+    "dormer": [
+     16.211,
+     13.768,
+     15.517,
+     11.852,
+     16.926
+    ],
+    "libav 12 threads": [
+     22.118,
+     22.113,
+     21.965,
+     22.134,
+     22.103
+    ],
+    "libav hardware": [
+     38.729,
+     38.854,
+     42.685,
+     38.718,
+     39.197
+    ]
+   },
+   "ssim": {
+    "dormer": 0.988768,
+    "libav 12 threads": 0.993558,
+    "libav hardware": 0.989049
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 720,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 136.197,
+   "best": "ffmpeg seeks_2_threads",
+   "best_ms": 247.757,
+   "ratio": 1.82,
+   "others": {
+    "ffmpeg seeks_2_threads": 247.757,
+    "ffmpeg seeks_1_thread": 463.817
+   },
+   "samples": {
+    "dormer": [
+     136.197,
+     142.268,
+     133.189,
+     131.894,
+     137.234
+    ],
+    "ffmpeg seeks_2_threads": [
+     243.886,
+     247.757,
+     242.156,
+     257.709,
+     248.904
+    ],
+    "ffmpeg seeks_1_thread": [
+     463.02,
+     463.817,
+     466.715,
+     461.996,
+     464.04
+    ]
+   },
+   "ssim": {
+    "dormer": 0.956199,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 720,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 58.769,
+   "best": "libav 1 threads",
+   "best_ms": 81.015,
+   "ratio": 1.38,
+   "others": {
+    "libav 1 threads": 81.015,
+    "libav hardware": 136.094
+   },
+   "samples": {
+    "dormer": [
+     58.769,
+     58.474,
+     59.159,
+     57.976,
+     61.017
+    ],
+    "libav 1 threads": [
+     73.519,
+     83.711,
+     77.159,
+     82.591,
+     81.015
+    ],
+    "libav hardware": [
+     135.308,
+     136.666,
+     137.267,
+     136.094,
+     135.107
+    ]
+   },
+   "ssim": {
+    "dormer": 0.956199,
+    "libav 1 threads": 0.985061,
+    "libav hardware": 0.985061
+   }
+  },
+  {
+   "job": "frame",
+   "height": 1080,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 90.139,
+   "best": "ffmpeg up_filter",
+   "best_ms": 83.364,
+   "ratio": 0.92,
+   "others": {
+    "ffmpeg software": 87.787,
+    "ffmpeg up_filter": 83.364,
+    "ffmpeg hardware": 290.113
+   },
+   "samples": {
+    "dormer": [
+     95.274,
+     87.341,
+     89.621,
+     90.139,
+     94.033
+    ],
+    "ffmpeg software": [
+     87.787,
+     87.312,
+     86.994,
+     89.93,
+     87.787
+    ],
+    "ffmpeg up_filter": [
+     85.569,
+     83.364,
+     82.575,
+     84.146,
+     82.358
+    ],
+    "ffmpeg hardware": [
+     290.113,
+     296.964,
+     290.468,
+     269.636,
+     273.776
+    ]
+   },
+   "ssim": {
+    "dormer": 0.990153,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 1.0
+   }
+  },
+  {
+   "job": "frame",
+   "height": 1080,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 23.306,
+   "best": "libav 12 threads",
+   "best_ms": 53.719,
+   "ratio": 2.3,
+   "others": {
+    "libav 12 threads": 53.719,
+    "libav hardware": 105.147
+   },
+   "samples": {
+    "dormer": [
+     23.229,
+     24.237,
+     22.774,
+     23.324,
+     23.306
+    ],
+    "libav 12 threads": [
+     53.719,
+     54.07,
+     53.716,
+     54.63,
+     53.215
+    ],
+    "libav hardware": [
+     103.643,
+     109.29,
+     105.147,
+     105.135,
+     107.517
+    ]
+   },
+   "ssim": {
+    "dormer": 0.990153,
+    "libav 12 threads": 0.993088,
+    "libav hardware": 0.990358
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 1080,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 132.692,
+   "best": "ffmpeg one_pass",
+   "best_ms": 193.278,
+   "ratio": 1.46,
+   "others": {
+    "ffmpeg seeks_2_threads": 390.606,
+    "ffmpeg seeks_1_thread": 723.013,
+    "ffmpeg one_pass": 193.278
+   },
+   "samples": {
+    "dormer": [
+     132.692,
+     130.127,
+     136.667,
+     130.835,
+     138.784
+    ],
+    "ffmpeg seeks_2_threads": [
+     389.143,
+     388.758,
+     406.026,
+     396.437,
+     390.606
+    ],
+    "ffmpeg seeks_1_thread": [
+     723.834,
+     723.529,
+     707.98,
+     713.159,
+     723.013
+    ],
+    "ffmpeg one_pass": [
+     192.987,
+     192.717,
+     193.278,
+     197.216,
+     193.723
+    ]
+   },
+   "ssim": {
+    "dormer": 0.930825,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0,
+    "ffmpeg one_pass": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 1080,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 68.986,
+   "best": "libav 1 threads",
+   "best_ms": 126.469,
+   "ratio": 1.83,
+   "others": {
+    "libav 1 threads": 126.469,
+    "libav hardware": 194.2
+   },
+   "samples": {
+    "dormer": [
+     68.673,
+     68.986,
+     72.453,
+     68.765,
+     70.103
+    ],
+    "libav 1 threads": [
+     122.47,
+     124.58,
+     126.469,
+     147.466,
+     139.669
+    ],
+    "libav hardware": [
+     195.32,
+     193.898,
+     190.653,
+     194.2,
+     204.287
+    ]
+   },
+   "ssim": {
+    "dormer": 0.930825,
+    "libav 1 threads": 0.984579,
+    "libav hardware": 0.984579
+   }
+  },
+  {
+   "job": "frame",
+   "height": 1080,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 89.311,
+   "best": "ffmpeg up_filter",
+   "best_ms": 83.226,
+   "ratio": 0.93,
+   "others": {
+    "ffmpeg software": 87.852,
+    "ffmpeg up_filter": 83.226,
+    "ffmpeg hardware": 288.953
+   },
+   "samples": {
+    "dormer": [
+     89.311,
+     94.851,
+     87.857,
+     92.907,
+     88.745
+    ],
+    "ffmpeg software": [
+     87.052,
+     102.943,
+     87.502,
+     88.825,
+     87.852
+    ],
+    "ffmpeg up_filter": [
+     82.889,
+     84.641,
+     83.119,
+     86.546,
+     83.226
+    ],
+    "ffmpeg hardware": [
+     285.849,
+     288.953,
+     276.559,
+     290.27,
+     293.892
+    ]
+   },
+   "ssim": {
+    "dormer": 0.990153,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 1.0
+   }
+  },
+  {
+   "job": "frame",
+   "height": 1080,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 23.734,
+   "best": "libav 12 threads",
+   "best_ms": 54.346,
+   "ratio": 2.29,
+   "others": {
+    "libav 12 threads": 54.346,
+    "libav hardware": 106.81
+   },
+   "samples": {
+    "dormer": [
+     23.369,
+     26.104,
+     23.826,
+     23.734,
+     22.909
+    ],
+    "libav 12 threads": [
+     53.619,
+     54.346,
+     81.218,
+     53.25,
+     54.349
+    ],
+    "libav hardware": [
+     100.411,
+     106.81,
+     104.794,
+     109.0,
+     109.733
+    ]
+   },
+   "ssim": {
+    "dormer": 0.990153,
+    "libav 12 threads": 0.993088,
+    "libav hardware": 0.990358
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 1080,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 166.709,
+   "best": "ffmpeg seeks_2_threads",
+   "best_ms": 398.912,
+   "ratio": 2.39,
+   "others": {
+    "ffmpeg seeks_2_threads": 398.912,
+    "ffmpeg seeks_1_thread": 730.087
+   },
+   "samples": {
+    "dormer": [
+     161.443,
+     172.986,
+     163.865,
+     166.709,
+     174.368
+    ],
+    "ffmpeg seeks_2_threads": [
+     408.868,
+     398.912,
+     398.438,
+     403.083,
+     394.213
+    ],
+    "ffmpeg seeks_1_thread": [
+     716.207,
+     735.197,
+     730.087,
+     733.079,
+     728.553
+    ]
+   },
+   "ssim": {
+    "dormer": 0.930825,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 1080,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 88.202,
+   "best": "libav 1 threads",
+   "best_ms": 130.121,
+   "ratio": 1.48,
+   "others": {
+    "libav 1 threads": 130.121,
+    "libav hardware": 194.884
+   },
+   "samples": {
+    "dormer": [
+     91.015,
+     86.172,
+     89.544,
+     88.202,
+     87.319
+    ],
+    "libav 1 threads": [
+     124.272,
+     130.663,
+     127.577,
+     130.121,
+     130.199
+    ],
+    "libav hardware": [
+     196.114,
+     199.822,
+     194.884,
+     192.566,
+     190.767
+    ]
+   },
+   "ssim": {
+    "dormer": 0.930825,
+    "libav 1 threads": 0.984579,
+    "libav hardware": 0.984579
+   }
+  },
+  {
+   "job": "frame",
+   "height": 2160,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 140.141,
+   "best": "ffmpeg up_filter",
+   "best_ms": 219.847,
+   "ratio": 1.57,
+   "others": {
+    "ffmpeg software": 237.46,
+    "ffmpeg up_filter": 219.847,
+    "ffmpeg hardware": 717.204
+   },
+   "samples": {
+    "dormer": [
+     131.26,
+     140.141,
+     141.758,
+     139.104,
+     144.21
+    ],
+    "ffmpeg software": [
+     236.966,
+     238.359,
+     237.092,
+     237.46,
+     237.996
+    ],
+    "ffmpeg up_filter": [
+     219.847,
+     222.921,
+     219.038,
+     220.325,
+     219.809
+    ],
+    "ffmpeg hardware": [
+     698.293,
+     717.204,
+     729.31,
+     731.641,
+     714.686
+    ]
+   },
+   "ssim": {
+    "dormer": 0.993083,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 0.997876
+   }
+  },
+  {
+   "job": "frame",
+   "height": 2160,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 70.332,
+   "best": "libav 12 threads",
+   "best_ms": 166.646,
+   "ratio": 2.37,
+   "others": {
+    "libav 12 threads": 166.646,
+    "libav hardware": 298.465
+   },
+   "samples": {
+    "dormer": [
+     68.588,
+     68.616,
+     72.215,
+     71.224,
+     70.332
+    ],
+    "libav 12 threads": [
+     165.919,
+     168.035,
+     167.444,
+     166.646,
+     165.868
+    ],
+    "libav hardware": [
+     300.127,
+     295.563,
+     301.934,
+     293.672,
+     298.465
+    ]
+   },
+   "ssim": {
+    "dormer": 0.993083,
+    "libav 12 threads": 0.99441,
+    "libav hardware": 0.992404
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 2160,
+   "clip": "short",
+   "mode": "cold",
+   "dormer_ms": 299.114,
+   "best": "ffmpeg one_pass",
+   "best_ms": 586.562,
+   "ratio": 1.96,
+   "others": {
+    "ffmpeg seeks_2_threads": 1309.792,
+    "ffmpeg seeks_1_thread": 2283.574,
+    "ffmpeg one_pass": 586.562
+   },
+   "samples": {
+    "dormer": [
+     293.209,
+     299.919,
+     299.114,
+     300.638,
+     297.446
+    ],
+    "ffmpeg seeks_2_threads": [
+     1309.792,
+     1320.795,
+     1300.773,
+     1312.64,
+     1304.566
+    ],
+    "ffmpeg seeks_1_thread": [
+     2299.664,
+     2224.836,
+     2274.721,
+     2295.951,
+     2283.574
+    ],
+    "ffmpeg one_pass": [
+     581.328,
+     586.562,
+     587.636,
+     597.008,
+     584.126
+    ]
+   },
+   "ssim": {
+    "dormer": 0.886212,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0,
+    "ffmpeg one_pass": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 2160,
+   "clip": "short",
+   "mode": "warm",
+   "dormer_ms": 233.446,
+   "best": "libav 1 threads",
+   "best_ms": 422.679,
+   "ratio": 1.81,
+   "others": {
+    "libav 1 threads": 422.679,
+    "libav hardware": 599.704
+   },
+   "samples": {
+    "dormer": [
+     233.725,
+     233.446,
+     232.57,
+     232.369,
+     233.623
+    ],
+    "libav 1 threads": [
+     429.777,
+     422.663,
+     423.859,
+     405.787,
+     422.679
+    ],
+    "libav hardware": [
+     601.703,
+     597.575,
+     598.107,
+     599.704,
+     601.539
+    ]
+   },
+   "ssim": {
+    "dormer": 0.886212,
+    "libav 1 threads": 0.982897,
+    "libav hardware": 0.982897
+   }
+  },
+  {
+   "job": "frame",
+   "height": 2160,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 138.224,
+   "best": "ffmpeg up_filter",
+   "best_ms": 223.748,
+   "ratio": 1.62,
+   "others": {
+    "ffmpeg software": 239.145,
+    "ffmpeg up_filter": 223.748,
+    "ffmpeg hardware": 714.786
+   },
+   "samples": {
+    "dormer": [
+     138.837,
+     134.77,
+     138.224,
+     137.624,
+     138.874
+    ],
+    "ffmpeg software": [
+     239.329,
+     237.063,
+     252.988,
+     238.857,
+     239.145
+    ],
+    "ffmpeg up_filter": [
+     223.748,
+     220.306,
+     226.689,
+     220.167,
+     224.465
+    ],
+    "ffmpeg hardware": [
+     715.256,
+     711.708,
+     712.489,
+     717.222,
+     714.786
+    ]
+   },
+   "ssim": {
+    "dormer": 0.993083,
+    "ffmpeg software": 1.0,
+    "ffmpeg up_filter": 1.0,
+    "ffmpeg hardware": 0.997871
+   }
+  },
+  {
+   "job": "frame",
+   "height": 2160,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 72.564,
+   "best": "libav 12 threads",
+   "best_ms": 165.697,
+   "ratio": 2.28,
+   "others": {
+    "libav 12 threads": 165.697,
+    "libav hardware": 297.86
+   },
+   "samples": {
+    "dormer": [
+     72.564,
+     70.616,
+     72.709,
+     68.759,
+     72.912
+    ],
+    "libav 12 threads": [
+     166.444,
+     165.478,
+     165.407,
+     165.697,
+     180.029
+    ],
+    "libav hardware": [
+     296.201,
+     297.483,
+     297.86,
+     297.892,
+     304.102
+    ]
+   },
+   "ssim": {
+    "dormer": 0.993083,
+    "libav 12 threads": 0.99441,
+    "libav hardware": 0.992404
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 2160,
+   "clip": "long",
+   "mode": "cold",
+   "dormer_ms": 353.661,
+   "best": "ffmpeg seeks_2_threads",
+   "best_ms": 1312.619,
+   "ratio": 3.71,
+   "others": {
+    "ffmpeg seeks_2_threads": 1312.619,
+    "ffmpeg seeks_1_thread": 2294.845
+   },
+   "samples": {
+    "dormer": [
+     352.756,
+     353.661,
+     356.139,
+     354.004,
+     352.148
+    ],
+    "ffmpeg seeks_2_threads": [
+     1312.619,
+     1285.546,
+     1306.877,
+     1348.632,
+     1337.152
+    ],
+    "ffmpeg seeks_1_thread": [
+     2327.431,
+     2269.563,
+     2289.179,
+     2294.845,
+     2321.468
+    ]
+   },
+   "ssim": {
+    "dormer": 0.886212,
+    "ffmpeg seeks_2_threads": 1.0,
+    "ffmpeg seeks_1_thread": 1.0
+   }
+  },
+  {
+   "job": "sheet",
+   "height": 2160,
+   "clip": "long",
+   "mode": "warm",
+   "dormer_ms": 282.401,
+   "best": "libav 1 threads",
+   "best_ms": 420.882,
+   "ratio": 1.49,
+   "others": {
+    "libav 1 threads": 420.882,
+    "libav hardware": 601.124
+   },
+   "samples": {
+    "dormer": [
+     282.007,
+     284.648,
+     282.401,
+     281.112,
+     287.202
+    ],
+    "libav 1 threads": [
+     428.007,
+     416.664,
+     413.101,
+     446.987,
+     420.882
+    ],
+    "libav hardware": [
+     601.124,
+     603.798,
+     602.918,
+     588.372,
+     589.588
+    ]
+   },
+   "ssim": {
+    "dormer": 0.886212,
+    "libav 1 threads": 0.982897,
+    "libav hardware": 0.982897
+   }
+  }
+ ],
+ "before_video": [
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1042.015,
+    1001.699,
+    966.299
+   ],
+   "median_ms": 1001.699,
+   "ms_per_frame": 2.782,
+   "bytes": 4595280,
+   "ssim": 0.996234,
+   "worst_ssim": 0.995556
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    924.656,
+    822.566,
+    942.154
+   ],
+   "median_ms": 924.656,
+   "ms_per_frame": 2.568,
+   "bytes": 5382748,
+   "ssim": 0.995952,
+   "worst_ssim": 0.995291
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1681.792,
+    1571.218,
+    1573.681
+   ],
+   "median_ms": 1573.681,
+   "ms_per_frame": 4.371,
+   "bytes": 6395416,
+   "ssim": 0.995188,
+   "worst_ssim": 0.994452
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1303.102,
+    1304.485,
+    1273.815
+   ],
+   "median_ms": 1303.102,
+   "ms_per_frame": 3.62,
+   "bytes": 9179712,
+   "ssim": 0.995521,
+   "worst_ssim": 0.994651
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2806.256,
+    2690.744,
+    2693.563
+   ],
+   "median_ms": 2693.563,
+   "ms_per_frame": 7.482,
+   "bytes": 6117665,
+   "ssim": 0.996,
+   "worst_ssim": 0.995396
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1667.47,
+    1668.571,
+    1690.307
+   ],
+   "median_ms": 1668.571,
+   "ms_per_frame": 4.635,
+   "bytes": 7564897,
+   "ssim": 0.996254,
+   "worst_ssim": 0.995509
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    5904.612,
+    5821.342,
+    5821.372
+   ],
+   "median_ms": 5821.372,
+   "ms_per_frame": 16.17,
+   "bytes": 6105539,
+   "ssim": 0.997396,
+   "worst_ssim": 0.996953
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    3575.95,
+    3560.584,
+    3574.285
+   ],
+   "median_ms": 3574.285,
+   "ms_per_frame": 9.929,
+   "bytes": 6441933,
+   "ssim": 0.997562,
+   "worst_ssim": 0.997233
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1040.317,
+    953.928,
+    944.514
+   ],
+   "median_ms": 953.928,
+   "ms_per_frame": 2.65,
+   "bytes": 8019740,
+   "ssim": 0.99697,
+   "worst_ssim": 0.996017
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    905.828,
+    901.42,
+    896.627
+   ],
+   "median_ms": 901.42,
+   "ms_per_frame": 2.504,
+   "bytes": 9736980,
+   "ssim": 0.996665,
+   "worst_ssim": 0.995848
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1644.635,
+    1562.683,
+    1561.893
+   ],
+   "median_ms": 1562.683,
+   "ms_per_frame": 4.341,
+   "bytes": 9990052,
+   "ssim": 0.995471,
+   "worst_ssim": 0.994228
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1208.025,
+    1136.627,
+    1138.561
+   ],
+   "median_ms": 1138.561,
+   "ms_per_frame": 3.163,
+   "bytes": 13169266,
+   "ssim": 0.995647,
+   "worst_ssim": 0.994402
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2791.951,
+    2691.776,
+    2698.467
+   ],
+   "median_ms": 2698.467,
+   "ms_per_frame": 7.496,
+   "bytes": 9005966,
+   "ssim": 0.996181,
+   "worst_ssim": 0.994937
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1672.774,
+    1668.358,
+    1668.184
+   ],
+   "median_ms": 1668.358,
+   "ms_per_frame": 4.634,
+   "bytes": 10225263,
+   "ssim": 0.996322,
+   "worst_ssim": 0.99494
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    5917.742,
+    5808.51,
+    5810.949
+   ],
+   "median_ms": 5810.949,
+   "ms_per_frame": 16.142,
+   "bytes": 7804143,
+   "ssim": 0.998015,
+   "worst_ssim": 0.997178
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    3584.209,
+    3586.283,
+    3585.722
+   ],
+   "median_ms": 3585.722,
+   "ms_per_frame": 9.96,
+   "bytes": 7664556,
+   "ssim": 0.998077,
+   "worst_ssim": 0.997365
+  }
+ ],
+ "video": [
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    905.056,
+    805.67,
+    803.808
+   ],
+   "median_ms": 805.67,
+   "ms_per_frame": 2.238,
+   "bytes": 4595280,
+   "ssim": 0.996234,
+   "worst_ssim": 0.995556,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "4:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1027.249,
+    1142.867,
+    1094.462
+   ],
+   "median_ms": 1094.462,
+   "ms_per_frame": 3.04,
+   "bytes": 4906155,
+   "ssim": 0.995632,
+   "worst_ssim": 0.995278,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "6:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1081.908,
+    1099.852,
+    1168.491
+   ],
+   "median_ms": 1099.852,
+   "ms_per_frame": 3.055,
+   "bytes": 5188995,
+   "ssim": 0.995619,
+   "worst_ssim": 0.995252,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "8:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1167.969,
+    1109.759,
+    1232.573
+   ],
+   "median_ms": 1167.969,
+   "ms_per_frame": 3.244,
+   "bytes": 5520843,
+   "ssim": 0.995617,
+   "worst_ssim": 0.99531,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1414.831,
+    1355.713,
+    1327.655
+   ],
+   "median_ms": 1355.713,
+   "ms_per_frame": 3.766,
+   "bytes": 9506871,
+   "ssim": 0.995613,
+   "worst_ssim": 0.995311,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1656.62,
+    1571.623,
+    1570.282
+   ],
+   "median_ms": 1571.623,
+   "ms_per_frame": 4.366,
+   "bytes": 6395416,
+   "ssim": 0.995188,
+   "worst_ssim": 0.994452,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "4:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1775.028,
+    1763.912,
+    1756.616
+   ],
+   "median_ms": 1763.912,
+   "ms_per_frame": 4.9,
+   "bytes": 7718240,
+   "ssim": 0.995398,
+   "worst_ssim": 0.993828,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "6:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1828.941,
+    1768.894,
+    1867.577
+   ],
+   "median_ms": 1828.941,
+   "ms_per_frame": 5.08,
+   "bytes": 7979195,
+   "ssim": 0.995391,
+   "worst_ssim": 0.993815,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "8:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1760.049,
+    1711.101,
+    1746.621
+   ],
+   "median_ms": 1746.621,
+   "ms_per_frame": 4.852,
+   "bytes": 8324086,
+   "ssim": 0.99538,
+   "worst_ssim": 0.993811,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1812.47,
+    1819.872,
+    1813.311
+   ],
+   "median_ms": 1813.311,
+   "ms_per_frame": 5.037,
+   "bytes": 11956697,
+   "ssim": 0.995387,
+   "worst_ssim": 0.993788,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    884.774,
+    794.547,
+    795.42
+   ],
+   "median_ms": 795.42,
+   "ms_per_frame": 2.209,
+   "bytes": 8019740,
+   "ssim": 0.99697,
+   "worst_ssim": 0.996017,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "4:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    948.18,
+    938.534,
+    942.689
+   ],
+   "median_ms": 942.689,
+   "ms_per_frame": 2.619,
+   "bytes": 15021639,
+   "ssim": 0.996498,
+   "worst_ssim": 0.996298,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "6:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    891.873,
+    879.788,
+    865.538
+   ],
+   "median_ms": 879.788,
+   "ms_per_frame": 2.444,
+   "bytes": 13902844,
+   "ssim": 0.996482,
+   "worst_ssim": 0.996298,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "8:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1200.509,
+    988.081,
+    986.47
+   ],
+   "median_ms": 988.081,
+   "ms_per_frame": 2.745,
+   "bytes": 12894325,
+   "ssim": 0.996472,
+   "worst_ssim": 0.996298,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1127.501,
+    1166.584,
+    1125.147
+   ],
+   "median_ms": 1127.501,
+   "ms_per_frame": 3.132,
+   "bytes": 14301367,
+   "ssim": 0.996464,
+   "worst_ssim": 0.996271,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1656.255,
+    1563.528,
+    1565.024
+   ],
+   "median_ms": 1565.024,
+   "ms_per_frame": 4.347,
+   "bytes": 9990052,
+   "ssim": 0.995471,
+   "worst_ssim": 0.994228,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "4:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1746.846,
+    1726.556,
+    1743.419
+   ],
+   "median_ms": 1743.419,
+   "ms_per_frame": 4.843,
+   "bytes": 17547096,
+   "ssim": 0.995631,
+   "worst_ssim": 0.994674,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "6:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1757.768,
+    1766.044,
+    1877.649
+   ],
+   "median_ms": 1766.044,
+   "ms_per_frame": 4.906,
+   "bytes": 17710060,
+   "ssim": 0.995662,
+   "worst_ssim": 0.994674,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "8:95:ultrafast:cpu",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1730.821,
+    1712.417,
+    1735.152
+   ],
+   "median_ms": 1730.821,
+   "ms_per_frame": 4.808,
+   "bytes": 17380397,
+   "ssim": 0.995624,
+   "worst_ssim": 0.994674,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    1835.064,
+    1826.515,
+    1871.351
+   ],
+   "median_ms": 1835.064,
+   "ms_per_frame": 5.097,
+   "bytes": 17673925,
+   "ssim": 0.995668,
+   "worst_ssim": 0.994729,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    712.126,
+    565.968,
+    570.558
+   ],
+   "median_ms": 570.558,
+   "ms_per_frame": 1.585,
+   "bytes": 5382748,
+   "ssim": 0.995952,
+   "worst_ssim": 0.995291,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "3:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1286.305,
+    1297.934,
+    1356.442
+   ],
+   "median_ms": 1297.934,
+   "ms_per_frame": 3.605,
+   "bytes": 7716490,
+   "ssim": 0.995696,
+   "worst_ssim": 0.995288,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "4:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1224.35,
+    1291.427,
+    1250.616
+   ],
+   "median_ms": 1250.616,
+   "ms_per_frame": 3.474,
+   "bytes": 8132857,
+   "ssim": 0.99569,
+   "worst_ssim": 0.9953,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "6:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1301.486,
+    1298.694,
+    1337.168
+   ],
+   "median_ms": 1301.486,
+   "ms_per_frame": 3.615,
+   "bytes": 7847088,
+   "ssim": 0.995681,
+   "worst_ssim": 0.995273,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1280x720",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1523.122,
+    1522.545,
+    1632.11
+   ],
+   "median_ms": 1523.122,
+   "ms_per_frame": 4.231,
+   "bytes": 11290055,
+   "ssim": 0.995665,
+   "worst_ssim": 0.995265,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1114.907,
+    1021.613,
+    1021.631
+   ],
+   "median_ms": 1021.631,
+   "ms_per_frame": 2.838,
+   "bytes": 9179712,
+   "ssim": 0.995521,
+   "worst_ssim": 0.994651,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "3:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2187.164,
+    2272.752,
+    2249.744
+   ],
+   "median_ms": 2249.744,
+   "ms_per_frame": 6.249,
+   "bytes": 10389260,
+   "ssim": 0.995596,
+   "worst_ssim": 0.994677,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "4:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1852.67,
+    1844.874,
+    1843.245
+   ],
+   "median_ms": 1844.874,
+   "ms_per_frame": 5.125,
+   "bytes": 10866042,
+   "ssim": 0.995579,
+   "worst_ssim": 0.99468,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "6:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1813.989,
+    1786.301,
+    1789.666
+   ],
+   "median_ms": 1789.666,
+   "ms_per_frame": 4.971,
+   "bytes": 10463127,
+   "ssim": 0.995573,
+   "worst_ssim": 0.994649,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "1920x1080",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1882.982,
+    1840.308,
+    1884.999
+   ],
+   "median_ms": 1882.982,
+   "ms_per_frame": 5.231,
+   "bytes": 13112784,
+   "ssim": 0.995567,
+   "worst_ssim": 0.994667,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    660.147,
+    575.218,
+    578.72
+   ],
+   "median_ms": 578.72,
+   "ms_per_frame": 1.608,
+   "bytes": 9736980,
+   "ssim": 0.996665,
+   "worst_ssim": 0.995848,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "3:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1257.785,
+    1240.844,
+    1257.818
+   ],
+   "median_ms": 1257.785,
+   "ms_per_frame": 3.494,
+   "bytes": 16163115,
+   "ssim": 0.996601,
+   "worst_ssim": 0.996348,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "4:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1268.899,
+    1268.04,
+    1267.795
+   ],
+   "median_ms": 1268.04,
+   "ms_per_frame": 3.522,
+   "bytes": 15900708,
+   "ssim": 0.996602,
+   "worst_ssim": 0.996348,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "6:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1502.073,
+    1436.981,
+    1478.279
+   ],
+   "median_ms": 1478.279,
+   "ms_per_frame": 4.106,
+   "bytes": 15353466,
+   "ssim": 0.996603,
+   "worst_ssim": 0.996348,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1280x720",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1597.901,
+    1580.089,
+    1680.182
+   ],
+   "median_ms": 1597.901,
+   "ms_per_frame": 4.439,
+   "bytes": 16563614,
+   "ssim": 0.99662,
+   "worst_ssim": 0.996337,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1123.605,
+    1029.998,
+    1031.1
+   ],
+   "median_ms": 1031.1,
+   "ms_per_frame": 2.864,
+   "bytes": 13169266,
+   "ssim": 0.995647,
+   "worst_ssim": 0.994402,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "3:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2188.725,
+    2218.96,
+    2203.52
+   ],
+   "median_ms": 2203.52,
+   "ms_per_frame": 6.121,
+   "bytes": 18731916,
+   "ssim": 0.996077,
+   "worst_ssim": 0.995324,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "4:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1832.608,
+    1853.901,
+    1851.644
+   ],
+   "median_ms": 1851.644,
+   "ms_per_frame": 5.143,
+   "bytes": 19116644,
+   "ssim": 0.996065,
+   "worst_ssim": 0.995324,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "6:95:hardware:cpu",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1889.643,
+    1875.429,
+    1879.213
+   ],
+   "median_ms": 1879.213,
+   "ms_per_frame": 5.22,
+   "bytes": 19441034,
+   "ssim": 0.996081,
+   "worst_ssim": 0.995324,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "1920x1080",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1956.9,
+    1919.142,
+    1871.437
+   ],
+   "median_ms": 1919.142,
+   "ms_per_frame": 5.331,
+   "bytes": 19445502,
+   "ssim": 0.996056,
+   "worst_ssim": 0.995304,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2940.454,
+    2718.783,
+    2699.398
+   ],
+   "median_ms": 2718.783,
+   "ms_per_frame": 7.552,
+   "bytes": 6117665,
+   "ssim": 0.996,
+   "worst_ssim": 0.995396,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "4:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2222.718,
+    2191.061,
+    2212.135
+   ],
+   "median_ms": 2212.135,
+   "ms_per_frame": 6.145,
+   "bytes": 14321894,
+   "ssim": 0.996375,
+   "worst_ssim": 0.994,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2134.671,
+    2239.648,
+    2199.08
+   ],
+   "median_ms": 2199.08,
+   "ms_per_frame": 6.109,
+   "bytes": 12087540,
+   "ssim": 0.996366,
+   "worst_ssim": 0.993912,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "8:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2208.535,
+    2086.182,
+    2065.5
+   ],
+   "median_ms": 2086.182,
+   "ms_per_frame": 5.795,
+   "bytes": 11489230,
+   "ssim": 0.996361,
+   "worst_ssim": 0.993954,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    5890.916,
+    5799.784,
+    5801.613
+   ],
+   "median_ms": 5801.613,
+   "ms_per_frame": 16.116,
+   "bytes": 6105539,
+   "ssim": 0.997396,
+   "worst_ssim": 0.996953,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "4:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3445.013,
+    3509.638,
+    3447.505
+   ],
+   "median_ms": 3447.505,
+   "ms_per_frame": 9.576,
+   "bytes": 13109544,
+   "ssim": 0.997666,
+   "worst_ssim": 0.995686,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3570.016,
+    3356.414,
+    3225.273
+   ],
+   "median_ms": 3356.414,
+   "ms_per_frame": 9.323,
+   "bytes": 8706751,
+   "ssim": 0.997605,
+   "worst_ssim": 0.995675,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "8:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3582.807,
+    3426.145,
+    3370.663
+   ],
+   "median_ms": 3426.145,
+   "ms_per_frame": 9.517,
+   "bytes": 8306561,
+   "ssim": 0.997588,
+   "worst_ssim": 0.995672,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2904.106,
+    2687.718,
+    2688.103
+   ],
+   "median_ms": 2688.103,
+   "ms_per_frame": 7.467,
+   "bytes": 9005966,
+   "ssim": 0.996181,
+   "worst_ssim": 0.994937,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "4:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2238.18,
+    2200.479,
+    2243.747
+   ],
+   "median_ms": 2238.18,
+   "ms_per_frame": 6.217,
+   "bytes": 17003535,
+   "ssim": 0.99613,
+   "worst_ssim": 0.994604,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2117.835,
+    2096.755,
+    2107.425
+   ],
+   "median_ms": 2107.425,
+   "ms_per_frame": 5.854,
+   "bytes": 16996201,
+   "ssim": 0.996105,
+   "worst_ssim": 0.994604,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "8:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    2149.755,
+    2144.221,
+    2108.491
+   ],
+   "median_ms": 2144.221,
+   "ms_per_frame": 5.956,
+   "bytes": 16694165,
+   "ssim": 0.995996,
+   "worst_ssim": 0.994604,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    5908.628,
+    5797.255,
+    5798.106
+   ],
+   "median_ms": 5798.106,
+   "ms_per_frame": 16.106,
+   "bytes": 7804143,
+   "ssim": 0.998015,
+   "worst_ssim": 0.997178,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "4:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3340.91,
+    3418.653,
+    3370.91
+   ],
+   "median_ms": 3370.91,
+   "ms_per_frame": 9.364,
+   "bytes": 15336704,
+   "ssim": 0.99779,
+   "worst_ssim": 0.996401,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "6:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3267.658,
+    3264.746,
+    3187.373
+   ],
+   "median_ms": 3264.746,
+   "ms_per_frame": 9.069,
+   "bytes": 14792162,
+   "ssim": 0.997648,
+   "worst_ssim": 0.996401,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "8:95:ultrafast",
+   "codec": "h264",
+   "frames": 360,
+   "ms": [
+    3458.282,
+    3234.631,
+    3229.996
+   ],
+   "median_ms": 3234.631,
+   "ms_per_frame": 8.985,
+   "bytes": 14132618,
+   "ssim": 0.997489,
+   "worst_ssim": 0.996401,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1753.44,
+    1668.605,
+    1664.878
+   ],
+   "median_ms": 1668.605,
+   "ms_per_frame": 4.635,
+   "bytes": 7564897,
+   "ssim": 0.996254,
+   "worst_ssim": 0.995509,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "3:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2504.922,
+    2536.017,
+    2569.792
+   ],
+   "median_ms": 2536.017,
+   "ms_per_frame": 7.044,
+   "bytes": 8869974,
+   "ssim": 0.996493,
+   "worst_ssim": 0.995669,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "4:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2250.652,
+    2243.727,
+    2274.813
+   ],
+   "median_ms": 2250.652,
+   "ms_per_frame": 6.252,
+   "bytes": 9145796,
+   "ssim": 0.99644,
+   "worst_ssim": 0.995709,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "2560x1440",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2438.229,
+    2339.423,
+    2386.657
+   ],
+   "median_ms": 2386.657,
+   "ms_per_frame": 6.63,
+   "bytes": 8748333,
+   "ssim": 0.996479,
+   "worst_ssim": 0.995652,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    3682.26,
+    3560.928,
+    3563.094
+   ],
+   "median_ms": 3563.094,
+   "ms_per_frame": 9.897,
+   "bytes": 6441933,
+   "ssim": 0.997562,
+   "worst_ssim": 0.997233,
+   "attempt": "run 3"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "3:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4286.474,
+    4260.642,
+    4279.33
+   ],
+   "median_ms": 4279.33,
+   "ms_per_frame": 11.887,
+   "bytes": 7620849,
+   "ssim": 0.997868,
+   "worst_ssim": 0.997345,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "4:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4294.334,
+    4274.99,
+    4289.921
+   ],
+   "median_ms": 4289.921,
+   "ms_per_frame": 11.916,
+   "bytes": 7778888,
+   "ssim": 0.997833,
+   "worst_ssim": 0.997371,
+   "attempt": "previous build"
+  },
+  {
+   "page": "dashboard",
+   "output": "3840x2160",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4413.431,
+    4334.771,
+    4363.144
+   ],
+   "median_ms": 4363.144,
+   "ms_per_frame": 12.12,
+   "bytes": 7488023,
+   "ssim": 0.997837,
+   "worst_ssim": 0.997328,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    1797.607,
+    1680.739,
+    1671.872
+   ],
+   "median_ms": 1680.739,
+   "ms_per_frame": 4.669,
+   "bytes": 10225263,
+   "ssim": 0.996322,
+   "worst_ssim": 0.99494,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "3:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2535.103,
+    2563.466,
+    2565.099
+   ],
+   "median_ms": 2563.466,
+   "ms_per_frame": 7.121,
+   "bytes": 18429174,
+   "ssim": 0.996722,
+   "worst_ssim": 0.995829,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "4:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2321.984,
+    2306.778,
+    2280.39
+   ],
+   "median_ms": 2306.778,
+   "ms_per_frame": 6.408,
+   "bytes": 18724015,
+   "ssim": 0.996698,
+   "worst_ssim": 0.995829,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "2560x1440",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    2460.357,
+    2462.185,
+    2408.187
+   ],
+   "median_ms": 2460.357,
+   "ms_per_frame": 6.834,
+   "bytes": 18773645,
+   "ssim": 0.996733,
+   "worst_ssim": 0.995829,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "dormer",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    3674.523,
+    3573.494,
+    3568.005
+   ],
+   "median_ms": 3573.494,
+   "ms_per_frame": 9.926,
+   "bytes": 7664556,
+   "ssim": 0.998077,
+   "worst_ssim": 0.997365,
+   "attempt": "run 3"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "3:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4317.471,
+    4362.61,
+    4373.144
+   ],
+   "median_ms": 4362.61,
+   "ms_per_frame": 12.118,
+   "bytes": 14041150,
+   "ssim": 0.998275,
+   "worst_ssim": 0.99784,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "4:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4355.373,
+    4349.654,
+    4354.453
+   ],
+   "median_ms": 4354.453,
+   "ms_per_frame": 12.096,
+   "bytes": 14159598,
+   "ssim": 0.998256,
+   "worst_ssim": 0.99784,
+   "attempt": "previous build"
+  },
+  {
+   "page": "motion",
+   "output": "3840x2160",
+   "engine": "6:95:hardware",
+   "codec": "hevc",
+   "frames": 360,
+   "ms": [
+    4479.06,
+    4433.332,
+    4412.99
+   ],
+   "median_ms": 4433.332,
+   "ms_per_frame": 12.315,
+   "bytes": 13902315,
+   "ssim": 0.998269,
+   "worst_ssim": 0.997841,
+   "attempt": "previous build"
+  }
+ ],
+ "chromium_flags": {
+  "all": [
+   "--disable-gpu-vsync",
+   "--disable-frame-rate-limit"
+  ],
+  "without_cpu_suffix": [
+   "--use-angle=metal",
+   "--ignore-gpu-blocklist"
+  ]
+ }
+}

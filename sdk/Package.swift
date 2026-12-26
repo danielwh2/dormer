@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "BloodNativeKit",
+    name: "Dormer",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "BloodNativeKit", targets: ["BloodNativeKit"])],
+    products: [.library(name: "Dormer", targets: ["Dormer"])],
     targets: [
-        .binaryTarget(name: "CBloodNativeKit", path: "CBloodNativeKit.xcframework"),
-        .target(name: "BloodNativeKit", dependencies: ["CBloodNativeKit"])
+        .binaryTarget(name: "CDormer", path: "CDormer.xcframework"),
+        .target(name: "Dormer", dependencies: ["CDormer"])
     ]
 )

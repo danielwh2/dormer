@@ -6,3 +6,21 @@ test "sampling modes are exclusive and bounded" {
     }
     assert media.validate(std.json.Cursor.new(r#"{"count":24}"#))?.is_empty()
 }
+
+test "all source field subsets select exactly one complete transcode mode" {
+    for path in ["", r#","path":"in.mp4""#] {
+        for handles in ["", r#","iosurfaceIds":[1]"#] {
+            for tab in ["", r#","sceneTabId":"test""#] {
+                for count in ["", r#","frameCount":1"#] {
+                    for rate in ["", r#","fps":30"#] {
+                        let raw = "{\"codec\":\"h264\"$path$handles$tab$count$rate}"
+                        let file = !path.is_empty() && handles.is_empty() && tab.is_empty() && count.is_empty() && rate.is_empty()
+                        let frames = path.is_empty() && !handles.is_empty() && tab.is_empty() && count.is_empty()
+                        let replay = path.is_empty() && handles.is_empty() && !tab.is_empty() && !count.is_empty()
+                        assert media.validate(std.json.Cursor.new(raw))?.is_empty() == (file || frames || replay)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,302 @@
+{
+ "rust_all_features": {
+  "renderer": "vello",
+  "passed": 117,
+  "failed": 0
+ },
+ "linux_arm64": {
+  "passed": 90,
+  "failed": 0,
+  "guest": "Alpine 3.25.1, one vCPU, Apple Virtualization",
+  "note": "Run before the final audit fixes. Not repeated on the packaged source."
+ },
+ "wpt": {
+  "core_graphics": {
+   "revision": "9d0d0984abf180c02278efbafcf68a5be0b24a98",
+   "renderer": "default",
+   "dylib_sha256": "43249b94e48eb88da10955497d4eb5140ed008cfa72021166f8f6d73d740f09f",
+   "reference_rgba_sha256": {
+    "ref-filled-green-100px-square.xht": "1e544dfd9284a50e47c185ff1c9931a0b00175f052bfa39da08b758d43cc7949",
+    "ref-filled-green-100px-square-only.html": "df2d536c7304b5089d2a8904df1237ab0e8182570881375746e9ec83d0e49673"
+   },
+   "passed": 18,
+   "total": 18,
+   "matches": {
+    "css/css-flexbox/align-self-001.html": true,
+    "css/css-flexbox/align-self-002.html": true,
+    "css/css-flexbox/align-self-003.html": true,
+    "css/css-flexbox/align-self-004.html": true,
+    "css/css-flexbox/align-self-005.html": true,
+    "css/css-flexbox/align-self-007.html": true,
+    "css/css-flexbox/align-self-008.html": true,
+    "css/css-flexbox/align-self-009.html": true,
+    "css/css-flexbox/align-self-011.html": true,
+    "css/css-flexbox/align-self-012.html": true,
+    "css/css-flexbox/align-self-013.html": true,
+    "css/css-grid/alignment/grid-content-distribution-026.html": true,
+    "css/css-grid/alignment/grid-content-distribution-027.html": true,
+    "css/css-grid/alignment/grid-content-distribution-028.html": true,
+    "css/css-grid/alignment/grid-content-distribution-029.html": true,
+    "css/css-position/position-relative-001.html": true,
+    "css/css-position/position-relative-002.html": true,
+    "css/css-position/position-relative-003.html": true
+   }
+  },
+  "metal": {
+   "revision": "9d0d0984abf180c02278efbafcf68a5be0b24a98",
+   "renderer": "vello",
+   "dylib_sha256": "0a979ffb2416d0900ac4247ed0c81157e861c13d378b20685afbdb8b01b524b2",
+   "reference_rgba_sha256": {
+    "ref-filled-green-100px-square.xht": "ee80a563a53e042da35e55ca341521ea1ccaca3c32a6e4f5e1c9552b595865a5",
+    "ref-filled-green-100px-square-only.html": "e9aca12f927180a1a6a992c2c66a83f78d71bd0fcf913d618395e13715874528"
+   },
+   "passed": 18,
+   "total": 18,
+   "matches": {
+    "css/css-flexbox/align-self-001.html": true,
+    "css/css-flexbox/align-self-002.html": true,
+    "css/css-flexbox/align-self-003.html": true,
+    "css/css-flexbox/align-self-004.html": true,
+    "css/css-flexbox/align-self-005.html": true,
+    "css/css-flexbox/align-self-007.html": true,
+    "css/css-flexbox/align-self-008.html": true,
+    "css/css-flexbox/align-self-009.html": true,
+    "css/css-flexbox/align-self-011.html": true,
+    "css/css-flexbox/align-self-012.html": true,
+    "css/css-flexbox/align-self-013.html": true,
+    "css/css-grid/alignment/grid-content-distribution-026.html": true,
+    "css/css-grid/alignment/grid-content-distribution-027.html": true,
+    "css/css-grid/alignment/grid-content-distribution-028.html": true,
+    "css/css-grid/alignment/grid-content-distribution-029.html": true,
+    "css/css-position/position-relative-001.html": true,
+    "css/css-position/position-relative-002.html": true,
+    "css/css-position/position-relative-003.html": true
+   }
+  }
+ },
+ "react": {
+  "core_graphics": {
+   "css_sha256": "b895e203c35771b56f4b8f646fea97d312b550b0978a47e8a79a286b407d7f3f",
+   "bundle_sha256": "d60502c5c8e2e45eb27c71ae5905441636c3dd5cb2b2e2e9de26bbe66a83897d",
+   "dylib_sha256": "43249b94e48eb88da10955497d4eb5140ed008cfa72021166f8f6d73d740f09f",
+   "max_css_px": {
+    "800-mount": {
+     "nodes": 4,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "800-click": {
+     "nodes": 5,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "390-mount": {
+     "nodes": 4,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "390-click": {
+     "nodes": 5,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    }
+   }
+  },
+  "metal": {
+   "css_sha256": "b895e203c35771b56f4b8f646fea97d312b550b0978a47e8a79a286b407d7f3f",
+   "bundle_sha256": "d60502c5c8e2e45eb27c71ae5905441636c3dd5cb2b2e2e9de26bbe66a83897d",
+   "dylib_sha256": "0a979ffb2416d0900ac4247ed0c81157e861c13d378b20685afbdb8b01b524b2",
+   "max_css_px": {
+    "800-mount": {
+     "nodes": 4,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "800-click": {
+     "nodes": 5,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "390-mount": {
+     "nodes": 4,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    },
+    "390-click": {
+     "nodes": 5,
+     "wk": 0.4219,
+     "chromium": 0.4219
+    }
+   }
+  }
+ },
+ "leaks": {
+  "core_graphics": {
+   "processes": 2,
+   "leaks": 0,
+   "scene_worker_cycles": 32
+  },
+  "metal": {
+   "processes": 1,
+   "leaks": 0,
+   "scene_worker_cycles": 32
+  }
+ },
+ "metal_layout_max_css_px": {
+  "sizing": {
+   "nodes": 2,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "utilities": {
+   "nodes": 3,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "pointer": {
+   "nodes": 2,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "flex": {
+   "nodes": 4,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "alignment": {
+   "nodes": 4,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "containing-block": {
+   "nodes": 3,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "grid": {
+   "nodes": 7,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "wrap": {
+   "nodes": 2,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "overflow": {
+   "nodes": 2,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "scroll": {
+   "nodes": 4,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "stack": {
+   "nodes": 2,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "hexi-loading": {
+   "nodes": 4,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "hexi-composer": {
+   "nodes": 5,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "seeded": {
+   "nodes": 6,
+   "wk": 0.0,
+   "chromium": 0.0
+  },
+  "dashboard": {
+   "nodes": 60,
+   "wk": 0.7969,
+   "chromium": 0.7969
+  }
+ },
+ "metal_footprint": {
+  "query": {
+   "phys_footprint": 5800560,
+   "phys_footprint_peak": 5800560
+  },
+  "iosurface_1": {
+   "phys_footprint": 402227992,
+   "phys_footprint_peak": 408666904
+  },
+  "iosurface_8": {
+   "phys_footprint": 448152344,
+   "phys_footprint_peak": 454574872
+  },
+  "iosurface_24": {
+   "phys_footprint": 540640024,
+   "phys_footprint_peak": 547095344
+  },
+  "iosurface_40": {
+   "phys_footprint": 540705560,
+   "phys_footprint_peak": 553419568
+  },
+  "iosurface_64": {
+   "phys_footprint": 540787480,
+   "phys_footprint_peak": 553501512
+  },
+  "closed": {
+   "phys_footprint": 23331608,
+   "phys_footprint_peak": 553501512
+  }
+ },
+ "lightpanda": {
+  "utc": "2026-12-24T21:34:09Z",
+  "labels": 60,
+  "fixture_sha256": "3694ad5b2b57b6865a4be56c636832ee512f217e267866efc773db033cd5660d",
+  "scene_sha256": "c5bc336781c5799c342beb4f4d3e68a499388d16aba3a86bf2c7886487e700b3",
+  "lightpanda": {
+   "version": "1.0.10",
+   "sha256": "b9d5c9ed8473f46e76e86fabe8fcb5d8b4e16311cfc300b455e39d20849ddb2e",
+   "bytes": 92351128,
+   "layout_png_pixels": [
+    1920,
+    920
+   ],
+   "layout_png_sha256": "30de54c268db8fd7a4efab32d52773759d8f2fce6a6f6633457bdda12bcd471f"
+  },
+  "transport": {
+   "Scene": "kit://app/ JSONL session",
+   "Lightpanda": "loopback HTTP semantic_tree"
+  },
+  "process_to_labels_ms": {
+   "Scene": [
+    16.223,
+    16.258,
+    16.051,
+    16.512,
+    15.855,
+    16.091,
+    16.049,
+    17.704,
+    17.392,
+    16.235
+   ],
+   "Lightpanda": [
+    82.232,
+    20.519,
+    21.776,
+    20.302,
+    20.788,
+    21.248,
+    22.206,
+    23.313,
+    21.135,
+    20.251
+   ]
+  },
+  "median_ms": {
+   "Scene": 16.229,
+   "Lightpanda": 21.1915
+  }
+ }
+}

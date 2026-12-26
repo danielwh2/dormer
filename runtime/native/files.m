@@ -3,9 +3,9 @@
 #include <sys/stat.h>
 
 // Referenced from the lifecycle unit so static consumers pull in the delegate category.
-void BNKCancelTransfers(BNKTab *tab) { [tab cancelTransfers]; }
+void DMRCancelTransfers(DMRTab *tab) { [tab cancelTransfers]; }
 
-@implementation BNKTab (Files)
+@implementation DMRTab (Files)
 - (void)webView:(WKWebView *)view requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
         initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type decisionHandler:(void (^)(WKPermissionDecision))decide {
     decide(WKPermissionDecisionDeny);

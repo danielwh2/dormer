@@ -55,11 +55,11 @@ static BOOL Range(NSString *header, uint64_t size, uint64_t *start, uint64_t *en
     return YES;
 }
 
-@interface BNKAssets : NSObject <WKURLSchemeHandler>
+@interface DMRAssets : NSObject <WKURLSchemeHandler>
 @property int root;
 @property(strong) NSHashTable *active;
 @end
-@implementation BNKAssets
+@implementation DMRAssets
 - (instancetype)initWithDirectory:(NSString *)path {
     if ((self = [super init])) {
         _root = open(path.fileSystemRepresentation, O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
@@ -132,5 +132,5 @@ static BOOL Range(NSString *header, uint64_t size, uint64_t *start, uint64_t *en
 @end
 
 id<WKURLSchemeHandler> Assets(NSString *path) {
-    return [[BNKAssets alloc] initWithDirectory:path];
+    return [[DMRAssets alloc] initWithDirectory:path];
 }

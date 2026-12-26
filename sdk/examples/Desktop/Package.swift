@@ -4,8 +4,8 @@ import PackageDescription
 let package = Package(
     name: "Desktop",
     platforms: [.macOS(.v14)],
-    dependencies: [.package(name: "BloodNativeKit", path: "../..")],
+    dependencies: [.package(name: "Dormer", path: "../..")],
     targets: [.executableTarget(name: "Desktop", dependencies: [
-        .product(name: "BloodNativeKit", package: "BloodNativeKit")
+        .product(name: "Dormer", package: "Dormer")
     ])]
 )

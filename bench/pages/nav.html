@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Harbor</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+      color: #1f2328;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 60px;
+      padding: 0 24px;
+      border-bottom: 1px solid #d8dee4;
+    }
+    .brand {
+      font-size: 20px;
+      font-weight: 700;
+      text-decoration: none;
+      color: inherit;
+    }
+    .links {
+      display: flex;
+      gap: 24px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .links a {
+      text-decoration: none;
+      color: #59636e;
+    }
+    .signin {
+      padding: 6px 14px;
+      border: 1px solid #afb8c1;
+      border-radius: 6px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .hero {
+      padding: 64px 24px;
+      text-align: center;
+    }
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: 40px;
+      line-height: 1.15;
+    }
+    .hero p {
+      max-width: 520px;
+      margin: 0 auto 24px;
+      color: #59636e;
+    }
+    .cta {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 8px;
+      background: #0969da;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav" id="nav">
+    <a class="brand" href="/" id="brand">Harbor</a>
+    <ul class="links" id="links">
+      <li id="link-product"><a href="/product">Product</a></li>
+      <li id="link-pricing"><a href="/pricing">Pricing</a></li>
+      <li id="link-docs"><a href="/docs">Docs</a></li>
+      <li id="link-blog"><a href="/blog">Blog</a></li>
+    </ul>
+    <a class="signin" href="/signin" id="signin">Sign in</a>
+  </nav>
+  <main class="hero" id="hero">
+    <h1 id="headline">Ship from one place</h1>
+    <p id="pitch">
+      Harbor keeps your builds, previews and releases together, so the
+      whole team sees the same thing.
+    </p>
+    <a class="cta" href="/start" id="cta">Get started</a>
+  </main>
+</body>
+</html>

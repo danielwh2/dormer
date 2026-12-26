@@ -1,0 +1,83 @@
+{
+  "transport": "in-process C ABI",
+  "fixture_sha256": "3694ad5b2b57b6865a4be56c636832ee512f217e267866efc773db033cd5660d",
+  "dylib_sha256": "0a979ffb2416d0900ac4247ed0c81157e861c13d378b20685afbdb8b01b524b2",
+  "open_query_ms": 8.718,
+  "first_render_ms": 40.817,
+  "repeat_ms": [
+    0.378,
+    0.377,
+    0.314,
+    0.288,
+    0.439,
+    0.348,
+    0.308,
+    0.289
+  ],
+  "repeat_median_ms": 0.331,
+  "fresh_frame_ms": [
+    6.55,
+    6.4,
+    5.473,
+    4.978,
+    7.173,
+    7.19,
+    5.956,
+    4.158
+  ],
+  "fresh_median_ms": 6.178,
+  "fork_edit_query_diff_ms": [
+    5.358,
+    4.962,
+    5.141,
+    5.188,
+    4.856,
+    6.473,
+    6.353,
+    6.292
+  ],
+  "fork_median_ms": 5.273,
+  "png_sha256": "d49e30463bbc93d281413a2e87d9a45c7ffced52cb1749d9ec001914c7fb8598",
+  "png_bytes": 190281,
+  "media": [
+    {
+      "codec": "h264",
+      "frames": 8,
+      "fps": 30,
+      "ssim": 0.992898,
+      "frame_ssim": [
+        0.990094,
+        0.992823,
+        0.992851,
+        0.993028,
+        0.992566,
+        0.993643,
+        0.99378,
+        0.994395
+      ],
+      "hardware": true
+    },
+    {
+      "codec": "hevc",
+      "frames": 8,
+      "fps": 30,
+      "ssim": 0.990621,
+      "frame_ssim": [
+        0.988647,
+        0.990521,
+        0.990414,
+        0.990684,
+        0.989938,
+        0.991424,
+        0.991333,
+        0.992006
+      ],
+      "hardware": true
+    }
+  ],
+  "renderer": "Vello / wgpu / Metal",
+  "sdk_zip_sha256": "5e19a0a71166a2ad693eeb7c7bf2c703a0bf34437a6e37face984777ea056c30",
+  "sdk_zip_bytes": 17410230,
+  "cli_bytes": 9975232,
+  "cli_sha256": "8fbbab04b852b099230c4d1d4dca8562d167cc558b53c652f3739d78228a5683"
+}

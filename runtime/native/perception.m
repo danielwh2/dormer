@@ -1,6 +1,6 @@
 #import "tab.h"
 
-void PageScript(BNKTab *tab, NSString *body, Object args, BOOL isolated, Reply done) {
+void PageScript(DMRTab *tab, NSString *body, Object args, BOOL isolated, Reply done) {
     WKContentWorld *world = isolated ? WKContentWorld.defaultClientWorld : WKContentWorld.pageWorld;
     [tab.web callAsyncJavaScript:body arguments:@{@"options":args} inFrame:nil inContentWorld:world
         completionHandler:^(id value, NSError *error) {
@@ -12,7 +12,7 @@ void PageScript(BNKTab *tab, NSString *body, Object args, BOOL isolated, Reply d
         }];
 }
 
-static void WaitFor(BNKTab *tab, Object args, NSString *script, double expiry, Reply done) {
+static void WaitFor(DMRTab *tab, Object args, NSString *script, double expiry, Reply done) {
     if (NSProcessInfo.processInfo.systemUptime >= expiry) return done(Problem(@"timeout",@"Condition timed out"));
     PageScript(tab,script,args,NO,^(Object result) {
         if (result[@"error"] || [result[@"value"] boolValue]) return done(result);
@@ -43,7 +43,7 @@ static void Mark(NSImage *image, NSArray *nodes) {
     [image unlockFocus];
 }
 
-static void Capture(BNKTab *tab, NSString *output, NSArray *nodes, Reply done) {
+static void Capture(DMRTab *tab, NSString *output, NSArray *nodes, Reply done) {
     WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
     config.afterScreenUpdates = tab.web.window != nil && !tab.offscreen;
     [tab.web takeSnapshotWithConfiguration:config completionHandler:^(NSImage *shot, NSError *error){
@@ -62,7 +62,7 @@ static void Capture(BNKTab *tab, NSString *output, NSArray *nodes, Reply done) {
     }];
 }
 
-void Perceive(BNKTab *tab, NSString *name, Object args, NSString *script, Reply done) {
+void Perceive(DMRTab *tab, NSString *name, Object args, NSString *script, Reply done) {
     if ([name isEqual:@"preview_capture"]) return Capture(tab,args[@"output"],nil,done);
     if ([name isEqual:@"preview_wait_for"]) {
         double expiry = NSProcessInfo.processInfo.systemUptime + [args[@"timeoutMs"] ?: @15000 doubleValue]/1000;

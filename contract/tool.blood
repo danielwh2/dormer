@@ -11,12 +11,12 @@ priv fn kind_for(tool_name: str, key: str) -> str {
     if tool_name == "clock_step" && key == "frames" { return "integer" }
     match key {
         "includeImage" | "open" | "clear" | "lockOrigin" | "save" | "preferSpeed" | "offscreen" | "marks" | "show" | "blockAssets" | "popups" | "safari" | "native" | "interactiveOnly" | "includePixels" => "boolean",
-        "width" | "height" | "count" | "maxSize" | "columns" | "bitrate" | "fps" | "timeoutMs" | "maxNodes" | "minHitPx" => "integer",
+        "width" | "height" | "count" | "maxSize" | "columns" | "bitrate" | "frameCount" | "fps" | "timeoutMs" | "maxNodes" | "minHitPx" => "integer",
         "x" | "y" | "deltaX" | "deltaY" | "minApca" | "minWcag" | "deltaMs" | "threshold" => "number",
         "seconds" | "frames" | "paths" | "checks" | "iosurfaceIds" => "array",
         "rect" => "object",
         "message" | "cookies" => "any",
-        "tabId" | "newTabId" | "sceneId" | "fromSceneId" | "toSceneId" | "url" | "root" | "profile" | "downloadDirectory" | "uploadRoot" | "expression" | "action" | "locator" | "text" | "key" | "modifiers" | "path" | "value" | "output" | "condition" | "codec" | "directory" | "backend" | "clock" | "mode" | "cloneJsMode" | "format" | "role" | "selector" => "string",
+        "tabId" | "sceneTabId" | "newTabId" | "sceneId" | "fromSceneId" | "toSceneId" | "url" | "root" | "profile" | "downloadDirectory" | "uploadRoot" | "expression" | "action" | "locator" | "text" | "key" | "modifiers" | "path" | "value" | "output" | "condition" | "codec" | "directory" | "backend" | "clock" | "mode" | "cloneJsMode" | "format" | "role" | "selector" => "string",
         _ => "unknown",
     }
 }
@@ -32,8 +32,9 @@ priv fn property_for(tool_name: str, key: str) -> str {
         "codec" => r#"{"type":"string","enum":["h264","hevc"]}"#,
         "backend" => r#"{"type":"string","enum":["auto","scene","wk"]}"#,
         "clock" | "mode" => r#"{"type":"string","enum":["live","manual"]}"#,
-        "cloneJsMode" => r#"{"type":"string","enum":["replay","process"]}"#,
+        "cloneJsMode" => r#"{"type":"string","enum":["replay"]}"#,
         "format" => r#"{"type":"string","enum":["png","iosurface"]}"#,
+        "frameCount" => r#"{"type":"integer","minimum":1,"maximum":3600}"#,
         "fps" => r#"{"type":"integer","minimum":1,"maximum":120}"#,
         "iosurfaceIds" => r#"{"type":"array","items":{"type":"integer","minimum":1,"maximum":2147483647},"minItems":1,"maxItems":24,"uniqueItems":true}"#,
         "count" => r#"{"type":"integer","minimum":1,"maximum":24}"#,
@@ -60,7 +61,10 @@ pub fn Tool.schema_for_version(tool: Tool, domain: str, version: u64) -> str {
     let fields = std.text.join(props, ",")
     let desc = std.json.encode(tool.description)
     let req = std.json.encode(tool.required)
-    "{\"_meta\":{\"version\":$version,\"capability\":\"$domain\"},\"name\":\"${tool.name}\",\"description\":$desc,\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":$req,\"additionalProperties\":false}}"
+    let source = if tool.name == "media_transcode" {
+        r#","oneOf":[{"required":["path"]},{"required":["iosurfaceIds"]},{"required":["sceneTabId","frameCount"]}],"dependentRequired":{"frameCount":["sceneTabId"],"sceneTabId":["frameCount"]},"not":{"required":["path","fps"]}"#
+    } else { "" }
+    "{\"_meta\":{\"version\":$version,\"capability\":\"$domain\"},\"name\":\"${tool.name}\",\"description\":$desc,\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":${req}${source},\"additionalProperties\":false}}"
 }
 
 priv fn valid_for(tool_name: str, key: str, v: std.json.Cursor) -> bool fails { std.json.Bad } {
@@ -114,9 +118,11 @@ priv fn valid_for(tool_name: str, key: str, v: std.json.Cursor) -> bool fails { 
 }
 
 pub fn Tool.has_registered_keys(tool: Tool) -> bool {
+    let seen: Vec<str> = []
     for keys in [tool.required.clone(), tool.optional.clone()] {
         for key in keys {
-            if kind_for(tool.name, key) == "unknown" { return false }
+            if seen.contains(key) || kind_for(tool.name, key) == "unknown" { return false }
+            seen.push(key.clone())
         }
     }
     true

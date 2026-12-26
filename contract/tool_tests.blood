@@ -13,6 +13,10 @@ test "schema and validation agree on array and scalar kinds" {
 test "unregistered keys fail instead of defaulting to string and frames disambiguates per tool" {
     let bad_tool = contract.Tool { name: "bad", description: "bad", required: [], optional: ["unregisteredFlag"] }
     assert !bad_tool.has_registered_keys()
+    for key in ["width", "url", "tabId", "frames"] {
+        let duplicate = contract.Tool { name: "test", description: "", required: [key.clone()], optional: [key.clone()] }
+        assert !duplicate.has_registered_keys()
+    }
     assert !bad_tool.validate(std.json.Cursor.new(r#"{"unregisteredFlag":"yes"}"#))?.is_empty()
     let step = contract.Tool { name: "clock_step", description: "step", required: ["mode"], optional: ["frames"] }
     let media = contract.Tool { name: "film_frames", description: "frames", required: ["path"], optional: ["frames"] }
