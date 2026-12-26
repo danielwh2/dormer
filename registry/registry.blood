@@ -22,6 +22,7 @@ pub fn unsupported(data: std.json.Cursor) -> str fails { std.json.Bad } {
     if std.os.macos() { return "" }
     if data.str_or("backend", "wk")? == "scene" { return "backend='scene' requires the macOS Scene engine" }
     if data.str_or("clock", "live")? == "manual" { return "Manual deterministic clock requires the macOS Scene engine" }
+    if data.get_field("sceneTabId")?.is_some() { return "sceneTabId requires the macOS Scene engine" }
     if data.get_field("iosurfaceIds")?.is_some() { return "iosurfaceIds require the macOS Scene engine" }
     ""
 }

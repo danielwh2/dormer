@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <CoreText/CoreText.h>
+#import <IOSurface/IOSurface.h>
 #include <sys/stat.h>
 
 static NSURL *Input(NSString *path) {
@@ -78,56 +79,178 @@ static void Label(CGContextRef context, CGFloat x, CGFloat y, NSString *text) {
     CFRelease(line);
 }
 
-// Short, unscaled H.264 seeks can decode from the preceding sync sample. Bound
-// the dependency walk and fall back to the image generator for general timelines.
-static CGImageRef CopyFrame(AVAsset *asset, AVAssetTrack *video, CMTime requested) {
-    if (!video.canProvideSampleCursors || !CGAffineTransformIsIdentity(video.preferredTransform)) return NULL;
-    AVAssetTrackSegment *segment = [video segmentForTrackTime:requested];
-    if (!segment || segment.empty) return NULL;
-    CMTimeMapping mapping = segment.timeMapping;
-    CMTime source = CMTimeMapTimeFromRangeToRange(requested, mapping.target, mapping.source);
-    if (!CMTIME_IS_NUMERIC(source)) return NULL;
-    AVSampleCursor *target = [video makeSampleCursorWithPresentationTimeStamp:source];
-    if (!target || CMTimeCompare(target.presentationTimeStamp,source)) return NULL;
-    AVSampleCursor *cursor = [target copy];
-    int dependencies = 0;
-    while (!cursor.currentSampleSyncInfo.sampleIsFullSync) {
-        if (++dependencies > 60 || [cursor stepInDecodeOrderByCount:-1] != -1) return NULL;
+// A picture nothing refers to can be skipped on the way to a later one. Read only
+// the first slice header byte. Anything unexpected counts as referenced.
+static BOOL Referenced(CMSampleBufferRef sample, BOOL hevc, int prefix) {
+    CMBlockBufferRef data = CMSampleBufferGetDataBuffer(sample);
+    size_t size = data ? CMBlockBufferGetDataLength(data) : 0, offset = 0;
+    while (offset + prefix < size) {
+        uint8_t head[5];
+        if (CMBlockBufferCopyDataBytes(data,offset,prefix+1,head)) return YES;
+        size_t length = 0;
+        for (int i=0; i<prefix; i++) length = length<<8 | head[i];
+        int type = hevc ? head[prefix]>>1 & 63 : head[prefix] & 31;
+        // HEVC: even types below 16 are never used for reference in their own layer.
+        if (hevc ? type<32 : type>=1 && type<=5)
+            return hevc ? type>=16 || type&1 : head[prefix]>>5 & 3;
+        offset += prefix + length;
     }
-    CMVideoFormatDescriptionRef format = [cursor copyCurrentSampleFormatDescription];
-    if (!format) return NULL;
-    VTDecompressionSessionRef decoder = NULL;
+    return YES;
+}
+
+static int LengthPrefix(CMVideoFormatDescriptionRef format, BOOL hevc) {
+    int prefix = 0;
+    OSStatus status = hevc
+        ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format,0,NULL,NULL,NULL,&prefix)
+        : CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format,0,NULL,NULL,NULL,&prefix);
+    return status || prefix<1 || prefix>4 ? 0 : prefix;
+}
+
+// HDR needs tone mapping, interlaced video needs both fields and 10-bit video needs a deep
+// image. The image generator does all three.
+static BOOL Plain(CMVideoFormatDescriptionRef format, CGSize natural) {
+    FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
     CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
-    if (CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264 &&
-        size.width == video.naturalSize.width && size.height == video.naturalSize.height) {
-        NSDictionary *settings = @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
-        VTDecompressionSessionCreate(NULL,format,NULL,(__bridge CFDictionaryRef)settings,NULL,&decoder);
+    NSString *transfer = (__bridge NSString *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_TransferFunction);
+    NSNumber *fields = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_FieldCount);
+    NSNumber *bits = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_BitsPerComponent);
+    return (codec == kCMVideoCodecType_H264 || codec == kCMVideoCodecType_HEVC) &&
+        size.width == natural.width && size.height == natural.height && fields.intValue < 2 && bits.intValue <= 8 &&
+        ![transfer isEqual:(__bridge NSString *)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ] &&
+        ![transfer isEqual:(__bridge NSString *)kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG];
+}
+
+// Decode from one keyframe to the last wanted picture after it. `wanted` maps a
+// decode-order offset to its request index. NO sends the whole request to the generator.
+static BOOL DecodeRun(AVAsset *asset, AVSampleCursor *cursor, NSDictionary<NSNumber *,NSNumber *> *wanted,
+                      CGSize natural, size_t w, size_t h, NSMutableDictionary *images) {
+    CMVideoFormatDescriptionRef format = [cursor copyCurrentSampleFormatDescription];
+    if (!format) return NO;
+    BOOL hevc = CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC;
+    int prefix = Plain(format,natural) ? LengthPrefix(format,hevc) : 0;
+    NSMutableDictionary *pixels = [@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)} mutableCopy];
+    if (w != natural.width || h != natural.height) {
+        pixels[(__bridge NSString *)kCVPixelBufferWidthKey] = @(w);
+        pixels[(__bridge NSString *)kCVPixelBufferHeightKey] = @(h);
     }
+    VTDecompressionSessionRef decoder = NULL;
+    if (prefix) VTDecompressionSessionCreate(NULL,format,NULL,(__bridge CFDictionaryRef)pixels,NULL,&decoder);
     CFRelease(format);
-    if (!decoder) return NULL;
+    if (!decoder) return NO;
     AVSampleBufferGenerator *samples = [[AVSampleBufferGenerator alloc] initWithAsset:asset timebase:nil];
-    __block CGImageRef pixels = NULL;
-    for (int i=0; i<=dependencies; i++) @autoreleasepool {
+    int last = [[wanted.allKeys valueForKeyPath:@"@max.self"] intValue];
+    BOOL ok = YES;
+    for (int i=0; ok && i<=last; i++) @autoreleasepool {
         AVSampleBufferRequest *request = [[AVSampleBufferRequest alloc] initWithStartCursor:cursor];
         request.maxSampleCount = 1;
         CMSampleBufferRef sample = [samples createSampleBufferForRequest:request error:nil];
-        if (!sample) break;
-        BOOL last = i == dependencies;
-        VTDecodeFrameFlags flags = last ? 0 : kVTDecodeFrame_DoNotOutputFrame | kVTDecodeFrame_EnableAsynchronousDecompression;
-        OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(decoder,sample,flags,NULL,
-            ^(OSStatus error, VTDecodeInfoFlags info, CVImageBufferRef buffer, CMTime pts, CMTime duration) {
-                (void)info;
-                (void)duration;
-                if (last && !error && buffer && CMTimeCompare(pts,source) == 0)
-                    VTCreateCGImageFromCVPixelBuffer(buffer,NULL,&pixels);
-            });
-        CFRelease(sample);
-        if (status || last || [cursor stepInDecodeOrderByCount:1] != 1) break;
+        NSNumber *index = wanted[@(i)];
+        ok = sample && (i == last || [cursor stepInDecodeOrderByCount:1] == 1);
+        if (ok && (index || Referenced(sample,hevc,prefix))) {
+            VTDecodeFrameFlags flags = kVTDecodeFrame_EnableAsynchronousDecompression | (index ? 0 : kVTDecodeFrame_DoNotOutputFrame);
+            ok = !VTDecompressionSessionDecodeFrameWithOutputHandler(decoder,sample,flags,NULL,
+                ^(OSStatus error, VTDecodeInfoFlags info, CVImageBufferRef buffer, CMTime pts, CMTime length) {
+                    (void)info; (void)pts; (void)length;
+                    CGImageRef image = NULL;
+                    if (!index || error || !buffer || VTCreateCGImageFromCVPixelBuffer(buffer,NULL,&image)) return;
+                    @synchronized (images) { images[index] = CFBridgingRelease(image); }
+                });
+        }
+        if (sample) CFRelease(sample);
     }
     VTDecompressionSessionWaitForAsynchronousFrames(decoder);
     VTDecompressionSessionInvalidate(decoder);
     CFRelease(decoder);
-    return pixels;
+    return ok;
+}
+
+// Exact frames without decoding the clip between them: walk back from each time to its
+// keyframe, then run the separate stretches at once. Returns nil for general timelines.
+static NSDictionary<NSNumber *,id> *DecodeFrames(AVAsset *asset, AVAssetTrack *video, NSArray<NSValue *> *times,
+                                                 size_t w, size_t h, NSMutableArray<NSNumber *> *actual) {
+    if (!video.canProvideSampleCursors || !CGAffineTransformIsIdentity(video.preferredTransform)) return nil;
+    NSMutableArray<AVSampleCursor *> *starts = [NSMutableArray array];
+    NSMutableArray<NSMutableDictionary *> *runs = [NSMutableArray array];
+    for (NSUInteger i=0; i<times.count; i++) {
+        CMTime requested = times[i].CMTimeValue;
+        AVAssetTrackSegment *segment = [video segmentForTrackTime:requested];
+        if (!segment || segment.empty) return nil;
+        CMTimeMapping mapping = segment.timeMapping;
+        CMTime source = CMTimeMapTimeFromRangeToRange(requested,mapping.target,mapping.source);
+        AVSampleCursor *cursor = CMTIME_IS_NUMERIC(source) ? [video makeSampleCursorWithPresentationTimeStamp:source] : nil;
+        if (!cursor || CMTimeCompare(cursor.presentationTimeStamp,source) > 0) return nil;
+        CMTime shown = CMTimeMapTimeFromRangeToRange(cursor.presentationTimeStamp,mapping.source,mapping.target);
+        [actual addObject:@(CMTimeGetSeconds(CMTIME_IS_NUMERIC(shown) ? shown : requested))];
+        int offset = 0;
+        while (!cursor.currentSampleSyncInfo.sampleIsFullSync)
+            if (++offset > 600 || [cursor stepInDecodeOrderByCount:-1] != -1) return nil;
+        NSUInteger run = [starts indexOfObjectPassingTest:^BOOL(AVSampleCursor *start, NSUInteger n, BOOL *stop) {
+            (void)n; (void)stop;
+            return [start comparePositionInDecodeOrderWithPositionOfCursor:cursor] == NSOrderedSame;
+        }];
+        if (run == NSNotFound) {
+            run = starts.count;
+            [starts addObject:cursor];
+            [runs addObject:[NSMutableDictionary dictionary]];
+        }
+        // Two times can land on one picture. Leave that rare case to the generator.
+        if (runs[run][@(offset)]) return nil;
+        runs[run][@(offset)] = @(i);
+    }
+    CGSize natural = video.naturalSize;
+    NSMutableDictionary *images = [NSMutableDictionary dictionary];
+    NSOperationQueue *queue = [NSOperationQueue new];
+    queue.maxConcurrentOperationCount = 4; // More sessions no longer help the media engine.
+    queue.qualityOfService = NSQualityOfServiceUserInitiated;
+    __block BOOL failed = NO;
+    for (NSUInteger i=0; i<runs.count; i++) [queue addOperationWithBlock:^{
+        @autoreleasepool {
+            if (!DecodeRun(asset,starts[i],runs[i],natural,w,h,images)) @synchronized (images) { failed = YES; }
+        }
+    }];
+    [queue waitUntilAllOperationsAreFinished];
+    return failed || images.count != times.count ? nil : images;
+}
+
+// The general path: rotation, HDR, edits, repeated times and other codecs.
+static Object GenerateFrames(AVAsset *asset, NSArray<NSValue *> *times, CGSize limit,
+                             NSDictionary **result, NSMutableArray<NSNumber *> *actual) {
+    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+    generator.appliesPreferredTrackTransform = YES;
+    generator.maximumSize = limit;
+    generator.requestedTimeToleranceBefore = kCMTimeZero;
+    generator.requestedTimeToleranceAfter = kCMTimeZero;
+    NSMutableDictionary *images = [NSMutableDictionary dictionary], *shown = [NSMutableDictionary dictionary];
+    NSArray *unique = [NSOrderedSet orderedSetWithArray:times].array;
+    __block NSString *failure;
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    [generator generateCGImagesAsynchronouslyForTimes:unique completionHandler:
+        ^(CMTime requested, CGImageRef image, CMTime when, AVAssetImageGeneratorResult status, NSError *error) {
+            @synchronized (images) {
+                if (status != AVAssetImageGeneratorSucceeded || !image) failure = error.localizedDescription ?: @"Frame unavailable";
+                else {
+                    NSValue *key = [NSValue valueWithCMTime:requested];
+                    images[key] = (__bridge id)image;
+                    shown[key] = @(CMTimeGetSeconds(when));
+                }
+                if (images.count == unique.count || failure) dispatch_semaphore_signal(finished);
+            }
+        }];
+    if (dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))) {
+        [generator cancelAllCGImageGeneration];
+        return Problem(@"timeout",@"Frame timeout");
+    }
+    @synchronized (images) {
+        if (failure) return Failure(failure);
+        NSMutableDictionary *ordered = [NSMutableDictionary dictionary];
+        [actual removeAllObjects];
+        for (NSUInteger i=0; i<times.count; i++) {
+            ordered[@(i)] = images[times[i]];
+            [actual addObject:shown[times[i]]];
+        }
+        *result = ordered;
+    }
+    return nil;
 }
 
 static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize display, float fps, double duration) {
@@ -142,55 +265,31 @@ static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize di
     size_t tile = h + (count>1 ? 22 : 0);
     if (w*columns*tile*rows > 32000000) return Failure(@"Sheet exceeds 32 megapixels");
     NSMutableArray<NSValue *> *times = [NSMutableArray array];
+    // A frame number means the middle of that frame, in the track's own exact frame length.
+    // The rounded rate alone puts frame n of a 23.976 fps clip just inside frame n-1.
+    CMTime length = video.minFrameDuration;
+    if (!CMTIME_IS_NUMERIC(length) || length.value <= 0 || fabs(1/CMTimeGetSeconds(length)-fps) > fps/100)
+        length = CMTimeMakeWithSeconds(1/(double)fps,600000);
     for (NSUInteger i=0; i<count; i++) {
         double second = selected ? [selected[i] doubleValue] : duration*(i+0.5)/count;
-        if (args[@"frames"]) second /= fps;
-        if (!isfinite(second) || second < 0 || second >= duration) return Failure(@"Frame outside clip");
-        [times addObject:[NSValue valueWithCMTime:CMTimeMakeWithSeconds(second,600000)]];
-    }
-    if (count == 1 && scale == 1) {
-        CMTime requested = times.firstObject.CMTimeValue;
-        CGImageRef pixels = CopyFrame(asset,video,requested);
-        if (pixels) {
-            NSString *caption = [NSString stringWithFormat:@"%.3f s", CMTimeGetSeconds(requested)];
-            Object result = PNG(pixels,args[@"output"],caption);
-            CGImageRelease(pixels);
-            return result;
+        CMTime time = CMTimeMakeWithSeconds(second,600000);
+        if (args[@"frames"]) {
+            if (!isfinite(second) || second < 0 || second > 1e7) return Failure(@"Frame outside clip");
+            time = CMTimeMultiplyByRatio(length,(int32_t)(2*llround(second)+1),2);
+            second = CMTimeGetSeconds(time);
         }
+        if (!isfinite(second) || second < 0 || second >= duration) return Failure(@"Frame outside clip");
+        [times addObject:[NSValue valueWithCMTime:time]];
     }
-    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    generator.appliesPreferredTrackTransform = YES;
-    if (scale < 1) generator.maximumSize = CGSizeMake(w,h);
-    generator.requestedTimeToleranceBefore = kCMTimeZero;
-    generator.requestedTimeToleranceAfter = kCMTimeZero;
-    NSMutableDictionary *images = [NSMutableDictionary dictionary], *actual = [NSMutableDictionary dictionary];
-    NSArray *unique = [NSOrderedSet orderedSetWithArray:times].array;
-    __block NSString *failure;
-    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
-    [generator generateCGImagesAsynchronouslyForTimes:unique completionHandler:
-        ^(CMTime requested, CGImageRef image, CMTime when, AVAssetImageGeneratorResult result, NSError *error) {
-            @synchronized (images) {
-                if (result != AVAssetImageGeneratorSucceeded || !image) failure = error.localizedDescription ?: @"Frame unavailable";
-                else {
-                    NSValue *key = [NSValue valueWithCMTime:requested];
-                    images[key] = (__bridge id)image;
-                    actual[key] = @(CMTimeGetSeconds(when));
-                }
-                if (images.count == unique.count || failure) dispatch_semaphore_signal(finished);
-            }
-        }];
-    BOOL done = dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC)) == 0;
-    if (!done) {
-        [generator cancelAllCGImageGeneration];
-        return Problem(@"timeout",@"Frame timeout");
+    NSMutableArray<NSNumber *> *actual = [NSMutableArray array];
+    NSDictionary<NSNumber *,id> *images = DecodeFrames(asset,video,times,w,h,actual);
+    if (!images) {
+        Object error = GenerateFrames(asset,times,scale < 1 ? CGSizeMake(w,h) : CGSizeZero,&images,actual);
+        if (error) return error;
     }
-    @synchronized (images) {
-        if (failure) return Failure(failure);
-    }
-    CGImageRef single = (__bridge CGImageRef)images[times.firstObject];
-    if (count == 1) return PNG(single,args[@"output"],[NSString stringWithFormat:@"%.3f s",[actual[times.firstObject] doubleValue]]);
+    if (count == 1) return VideoImage((__bridge CGImageRef)images[@0],args[@"output"],[NSString stringWithFormat:@"%.3f s",actual[0].doubleValue]);
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef context = CGBitmapContextCreate(NULL,w*columns,tile*rows,8,0,color,(CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextRef context = CGBitmapContextCreate(NULL,w*columns,tile*rows,8,0,color,kCGBitmapByteOrder32Little|(CGBitmapInfo)kCGImageAlphaPremultipliedFirst);
     CGColorSpaceRelease(color);
     if (!context) return Failure(@"Cannot allocate contact sheet");
     CGContextSetRGBFillColor(context,0.06,0.06,0.08,1);
@@ -198,26 +297,163 @@ static Object Frames(AVAsset *asset, AVAssetTrack *video, Object args, CGSize di
     NSMutableArray *labels = [NSMutableArray array];
     for (NSUInteger i=0; i<count; i++) {
         CGFloat x = i%columns*w, y = (rows-1-i/columns)*tile;
-        CGImageRef image = (__bridge CGImageRef)images[times[i]];
+        CGImageRef image = (__bridge CGImageRef)images[@(i)];
         CGContextDrawImage(context,CGRectMake(x,y+22,w,h),image);
-        NSString *label = [NSString stringWithFormat:@"%.3f s",[actual[times[i]] doubleValue]];
+        NSString *label = [NSString stringWithFormat:@"%.3f s",actual[i].doubleValue];
         Label(context,x+5,y+6,label);
         [labels addObject:label];
     }
     CGImageRef sheet = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
-    Object output = PNG(sheet,args[@"output"],[labels componentsJoinedByString:@", "]);
+    Object output = VideoImage(sheet,args[@"output"],[labels componentsJoinedByString:@", "]);
     CGImageRelease(sheet);
     return output;
+}
+
+extern IOSurfaceRef dormer_scene_take_iosurface(uint32_t handle) CF_RETURNS_RETAINED;
+
+Object PrepareSceneFrames(Object args) {
+    NSString *path = args[@"output"];
+    if (!path.isAbsolutePath || [NSFileManager.defaultManager fileExistsAtPath:path])
+        return Failure(@"Expected new absolute output path");
+    NSMutableArray *buffers = [NSMutableArray array];
+    size_t width = 0, height = 0;
+    for (NSNumber *handle in args[@"iosurfaceIds"]) {
+        IOSurfaceRef surface = dormer_scene_take_iosurface(handle.unsignedIntValue);
+        if (!surface) return Problem(@"unknown_surface", @"Expired or consumed Scene surface");
+        CVPixelBufferRef buffer = NULL;
+        CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
+        CFRelease(surface);
+        if (status || !buffer) return Failure(@"Cannot wrap Scene surface");
+        [buffers addObject:CFBridgingRelease(buffer)];
+        if (!width) {
+            width = CVPixelBufferGetWidth(buffer);
+            height = CVPixelBufferGetHeight(buffer);
+        }
+        if (CVPixelBufferGetWidth(buffer) != width || CVPixelBufferGetHeight(buffer) != height ||
+            CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA)
+            return Failure(@"Expected matching BGRA surfaces");
+    }
+    if (!buffers.count) return Failure(@"Missing Scene surfaces");
+    NSMutableDictionary *prepared = [args mutableCopy];
+    prepared[@"pixelBuffers"] = buffers;
+    return prepared;
+}
+
+static NSDictionary *VideoSettings(Object args, CGSize size) {
+    BOOL hevc = [args[@"codec"] isEqual:@"hevc"];
+    NSMutableDictionary *compression = [@{AVVideoAverageBitRateKey:args[@"bitrate"] ?: @6000000} mutableCopy];
+    if ([args[@"preferSpeed"] ?: @YES boolValue]) {
+        compression[(__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality] = @YES;
+    }
+    return @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+          AVVideoWidthKey:@(size.width), AVVideoHeightKey:@(size.height),
+          AVVideoCompressionPropertiesKey:compression,
+          AVVideoEncoderSpecificationKey:@{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES}};
+}
+
+static NSString *FinishVideo(AVAssetWriter *writer) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+    if (dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))) {
+        [writer cancelWriting];
+        return @"Finalization timeout";
+    }
+    if (writer.status != AVAssetWriterStatusCompleted) return writer.error.localizedDescription ?: @"Transcode failed";
+    return nil;
+}
+
+extern bool dormer_scene_record_begin(const uint8_t *, size_t, uint32_t, uint32_t);
+extern IOSurfaceRef dormer_scene_record_next(void) CF_RETURNS_RETAINED;
+extern void dormer_scene_record_end(void);
+extern void dormer_scene_last_error(uint8_t *, size_t, size_t *);
+
+static NSString *RecordingError(void) {
+    uint8_t bytes[1024];
+    size_t length = 0;
+    dormer_scene_last_error(bytes,sizeof bytes,&length);
+    return length ? Text(bytes,MIN(length,sizeof bytes)) ?: @"Scene capture failed" : @"Scene capture failed";
+}
+
+// Streaming encodes run on the serial media queue. Only one frame at a time
+// visits the Scene thread, so waiting for the hardware never holds that thread.
+static Object OnSceneThread(Object (^operation)(void)) {
+    if (!Streaming()) return operation();
+    NSCAssert(!NSThread.isMainThread, @"Expected the media queue");
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    __block Object reply;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SceneSubmit(operation, ^(Object value) {
+            reply = value;
+            dispatch_semaphore_signal(finished);
+        });
+    });
+    // Keep the owner and request alive until the bounded Scene operation has
+    // completed. Abandoning queued work would leave a recording in flight.
+    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+    return reply;
+}
+
+static Object NextSceneBuffer(void) {
+    IOSurfaceRef surface = dormer_scene_record_next();
+    if (!surface) return Failure(RecordingError());
+    CVPixelBufferRef buffer = NULL;
+    CVReturn status = CVPixelBufferCreateWithIOSurface(NULL,surface,NULL,&buffer);
+    CFRelease(surface);
+    if (status || !buffer) return Failure(@"Cannot wrap recording surface");
+    return @{@"buffer":CFBridgingRelease(buffer)};
+}
+
+static NSString *EncodeScene(Object args, NSURL *temporary) {
+    NSArray *buffers = args[@"pixelBuffers"];
+    NSUInteger count = buffers ? buffers.count : [args[@"frameCount"] unsignedIntegerValue];
+    Object initial = buffers ? nil : OnSceneThread(^Object {return NextSceneBuffer();});
+    if (initial[@"error"]) return initial[@"error"];
+    id firstBuffer = buffers ? buffers.firstObject : initial[@"buffer"];
+    CVPixelBufferRef first = (__bridge CVPixelBufferRef)firstBuffer;
+    CGSize size = CGSizeMake(CVPixelBufferGetWidth(first),CVPixelBufferGetHeight(first));
+    int fps = [args[@"fps"] ?: @60 intValue];
+    NSError *error = nil;
+    AVAssetWriter *writer = [[AVAssetWriter alloc] initWithURL:temporary fileType:AVFileTypeMPEG4 error:&error];
+    if (!writer) return error.localizedDescription ?: @"Cannot create writer";
+    AVAssetWriterInput *sink = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+                                                               outputSettings:VideoSettings(args,size)];
+    if (![writer canAddInput:sink]) return @"Unsupported Scene encoder settings";
+    [writer addInput:sink];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor =
+        [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sink
+                                                                         sourcePixelBufferAttributes:nil];
+    if (![writer startWriting]) return writer.error.localizedDescription ?: @"Cannot start Scene encoder";
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    double deadline = NSProcessInfo.processInfo.systemUptime + 60;
+    for (NSUInteger i = 0; i < count; i++) @autoreleasepool {
+        while (!sink.readyForMoreMediaData) {
+            if (writer.status != AVAssetWriterStatusWriting || NSProcessInfo.processInfo.systemUptime > deadline) {
+                [writer cancelWriting];
+                return writer.error.localizedDescription ?: @"Scene encoder stalled";
+            }
+            [NSThread sleepForTimeInterval:0.001];
+        }
+        Object next = (i > 0 && !buffers) ? OnSceneThread(^Object {return NextSceneBuffer();}) : nil;
+        if (next[@"error"]) {
+            [writer cancelWriting];
+            return next[@"error"];
+        }
+        id current = i == 0 ? firstBuffer : (buffers ? buffers[i] : next[@"buffer"]);
+        if (![adaptor appendPixelBuffer:(__bridge CVPixelBufferRef)current withPresentationTime:CMTimeMake(i,fps)]) {
+            [writer cancelWriting];
+            return writer.error.localizedDescription ?: @"Scene encoder rejected frame";
+        }
+        deadline = NSProcessInfo.processInfo.systemUptime + 60;
+    }
+    [writer endSessionAtSourceTime:CMTimeMake(count,fps)];
+    [sink markAsFinished];
+    return FinishVideo(writer);
 }
 
 // Keep both tracks moving. A full writer input can require samples from the other
 // track before it becomes ready again. Only one decoded sample is held per append.
 static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio, Object args, NSURL *temporary) {
-    BOOL hevc = [args[@"codec"] isEqual:@"hevc"];
-    if (!hevc && ![args[@"codec"] isEqual:@"h264"]) return @"Expected h264 or hevc";
-    NSNumber *bitrate = args[@"bitrate"] ?: @6000000;
-    if (bitrate.integerValue < 64000 || bitrate.integerValue > 200000000) return @"Invalid bitrate";
     NSError *error = nil;
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
     if (!reader) return error.localizedDescription ?: @"Cannot read asset";
@@ -228,15 +464,8 @@ static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio
         @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)},
         @{AVFormatIDKey:@(kAudioFormatLinearPCM)}
     };
-    NSMutableDictionary *compression = [@{AVVideoAverageBitRateKey:bitrate} mutableCopy];
-    if ([args[@"preferSpeed"] ?: @YES boolValue]) {
-        compression[(__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality] = @YES;
-    }
     NSDictionary *encode[] = {
-        @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
-          AVVideoWidthKey:@(video.naturalSize.width), AVVideoHeightKey:@(video.naturalSize.height),
-          AVVideoCompressionPropertiesKey:compression,
-          AVVideoEncoderSpecificationKey:@{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES}},
+        VideoSettings(args,video.naturalSize),
         @{AVFormatIDKey:@(kAudioFormatMPEG4AAC),AVNumberOfChannelsKey:@2,AVSampleRateKey:@48000,AVEncoderBitRateKey:@128000}
     };
     NSMutableArray<AVAssetReaderTrackOutput *> *sources = [NSMutableArray array];
@@ -286,14 +515,7 @@ static NSString *Encode(AVAsset *asset, AVAssetTrack *video, AVAssetTrack *audio
         if (progress) lastProgress = now;
         else CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.0001,true);
     }
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-    if (dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))) {
-        [writer cancelWriting];
-        return @"Finalization timeout";
-    }
-    if (writer.status != AVAssetWriterStatusCompleted) return writer.error.localizedDescription ?: @"Transcode failed";
-    return nil;
+    return FinishVideo(writer);
 }
 
 static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio, Object args) {
@@ -302,14 +524,32 @@ static Object Transcode(AVAsset *asset, AVAssetTrack *track, AVAssetTrack *audio
     NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"];
     NSURL *temp = [NSURL fileURLWithPath:[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name]];
     @try {
-        NSString *error = Encode(asset,track,audio,args,temp);
+        NSString *error;
+        if (args[@"sceneTabId"]) {
+            NSData *key = [args[@"sceneTabId"] dataUsingEncoding:NSUTF8StringEncoding];
+            Object opened = OnSceneThread(^Object {
+                if (!dormer_scene_record_begin(key.bytes,key.length,[args[@"fps"] ?: @60 unsignedIntValue],
+                                               [args[@"frameCount"] unsignedIntValue]))
+                    return Failure(RecordingError());
+                return @{};
+            });
+            if (opened[@"error"]) return opened;
+            @try { error = EncodeScene(args,temp); }
+            @finally { OnSceneThread(^Object { dormer_scene_record_end(); return @{}; }); }
+        } else {
+            error = args[@"pixelBuffers"] ? EncodeScene(args,temp) : Encode(asset,track,audio,args,temp);
+        }
         if (error) return Failure(error);
         if (link(temp.fileSystemRepresentation,path.fileSystemRepresentation)) return Failure(@"Cannot publish completed video");
-        return @{@"output":path, @"codec":args[@"codec"], @"hardware":@YES};
+        NSMutableDictionary *result = [@{@"output":path, @"codec":args[@"codec"], @"hardware":@YES} mutableCopy];
+        if (args[@"sceneTabId"]) result[@"frames"] = args[@"frameCount"];
+        if (args[@"pixelBuffers"]) result[@"frames"] = @([args[@"pixelBuffers"] count]);
+        return result;
     } @finally { [NSFileManager.defaultManager removeItemAtURL:temp error:nil]; }
 }
 
 Object MediaCall(NSString *name, Object args) {
+    if (args[@"pixelBuffers"] || args[@"sceneTabId"]) return Transcode(nil,nil,nil,args);
     if ([name isEqual:@"image_thumbnails"]) return Batch(args);
     NSURL *url = Input(args[@"path"]);
     if (!url) return Failure(@"Expected an absolute regular file path");

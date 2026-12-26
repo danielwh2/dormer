@@ -15,8 +15,9 @@ SDK = Path(__file__).resolve().parent
 ROOT = SDK.parent
 BUILD = ROOT / 'build'
 DIST = ROOT / 'dist'
-NAME = 'BloodNativeKit'
-MODULE = 'CBloodNativeKit'
+NAME = 'Dormer'
+MODULE = 'CDormer'
+METAL = os.getenv('GPU') == '1'
 DARWIN = sys.platform == 'darwin'
 ARCH = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'arm64', 'arm64': 'arm64'}[platform.machine()]
 SLICE = f'macos-{ARCH}' if DARWIN else f'linux-{ARCH}'
@@ -25,8 +26,14 @@ SLICE = f'macos-{ARCH}' if DARWIN else f'linux-{ARCH}'
 def build_swift(package, work):
     # Blood 0.0.19 rejects final-link flags when producing a static archive.
     # Transfer the runtime's libraries to the Clang module in a private copy.
-    for folder in ('contract', 'web', 'media', 'scene', 'registry', 'runtime', 'cli', 'cabi'):
-        shutil.copytree(ROOT / folder, work / folder)
+    workspace = (ROOT / 'workspace.blood').read_text()
+    members = re.search(r'members:\s*(\[[^]]*\])', workspace)
+    if not members:
+        raise ValueError('Missing workspace members')
+    for folder in json.loads(members[1]):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', folder):
+            raise ValueError(f'Invalid workspace member {folder!r}')
+        shutil.copytree(ROOT / folder, work / folder, ignore=shutil.ignore_patterns('build'))
     shutil.copy2(ROOT / 'workspace.blood', work)
     manifest = work / 'runtime/package.blood'
     text = manifest.read_text()
@@ -36,7 +43,7 @@ def build_swift(package, work):
         if not match:
             raise ValueError(f'Expected {field} in runtime/package.blood')
         if directive:
-            links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]) if item != 'bnk_scene')
+            links.extend(f'    {directive} "{item}"' for item in json.loads(match[1]) if item != 'dormer_scene')
         text = text[:match.start()] + text[match.end():]
     manifest.write_text(text)
 
@@ -44,17 +51,19 @@ def build_swift(package, work):
     library = bundle / SLICE / ('lib' + MODULE + '.a')
     headers = library.parent / 'Headers'
     headers.mkdir(parents=True)
-    header = headers / 'bnk.h'
+    header = headers / 'dormer.h'
     subprocess.run([os.environ.get('BLOOD', str(Path.home() / '.local/bin/blood')), 'build', 'kit.cabi',
                     '--release', '--emit', 'staticlib', '--emit-header', header, '-o', library], cwd=work, check=True)
     # Swift consumers get one self-contained archive, with no Cargo search path.
+    # The Rust archive was already stripped before linking the CLI and dylib.
+    subprocess.run(['xcrun', 'strip', '-S', '-x', library], check=True)
     combined = work / library.name
-    subprocess.run(['xcrun', 'libtool', '-static', '-o', combined, library,
-                    ROOT / 'engine/target/release/libbnk_scene.a'], check=True)
+    subprocess.run(['xcrun', 'libtool', '-static', '-no_warning_for_no_symbols', '-o', combined, library,
+                    ROOT / 'runtime/build/libdormer_scene.a'], check=True)
     combined.replace(library)
-    if header.read_bytes() != (BUILD / 'bnk.h').read_bytes():
+    if header.read_bytes() != (BUILD / 'dormer.h').read_bytes():
         raise ValueError('Static and dynamic Blood headers disagree')
-    module = [f'module {MODULE} {{', '    header "bnk.h"', '    export *', *links, '}']
+    module = [f'module {MODULE} {{', '    header "dormer.h"', '    export *', *links, '}']
     (headers / 'module.modulemap').write_text('\n'.join(module) + '\n')
     info = dict(CFBundlePackageType='XFWK', XCFrameworkFormatVersion='1.0', AvailableLibraries=[
         dict(LibraryIdentifier=SLICE, LibraryPath=library.name, HeadersPath='Headers',
@@ -77,7 +86,7 @@ def ts_type(schema):
 
 
 def declarations(catalog):
-    lines = ["// Generated from bnk list.",
+    lines = ["// Generated from dormer list.",
              "export function call(name: 'list'): Array<{name: string, description: string, inputSchema: object}>;"]
     async_calls = ['export class Session {', '  constructor(executable?: string);', '  close(): Promise<void>;']
     lines.extend([
@@ -97,7 +106,13 @@ def declarations(catalog):
             fields.append(f'  {name}{optional}: {ts_type(prop)};')
         required = '' if schema['required'] else '?'
         args = tool['name'] + '_args'
-        lines.extend([f'export interface {args} {{', *fields, '}'])
+        if tool['name'] == 'media_transcode':
+            lines.extend([f'export type {args} = {{', *fields, '} & (',
+                          '  | { path: string; iosurfaceIds?: never; sceneTabId?: never; frameCount?: never; fps?: never }',
+                          '  | { path?: never; iosurfaceIds: number[]; sceneTabId?: never; frameCount?: never }',
+                          '  | { path?: never; iosurfaceIds?: never; sceneTabId: string; frameCount: number });'])
+        else:
+            lines.extend([f'export interface {args} {{', *fields, '}'])
         signature = f"call(name: '{tool['name']}', args{required}: {args})"
         result = '{events: TabEvent[]}' if tool['name'] == 'preview_events' else 'Record<string, unknown>'
         lines.append(f'export function {signature}: {result};')
@@ -110,13 +125,16 @@ def assemble(package, work):
     if DARWIN:
         build_swift(package, work)
     copies = {
-        'bin/bnk': BUILD / 'bnk', 'include/bnk.h': BUILD / 'bnk.h',
-        'lib/bnk.node': BUILD / 'bnk.node',
+        'bin/dormer': BUILD / 'dormer', 'include/dormer.h': BUILD / 'dormer.h',
+        'lib/dormer.node': BUILD / 'dormer.node',
         'examples/embed.rs': ROOT / 'examples/embed.rs', 'LICENSE': ROOT / 'LICENSE',
         'lib/index.mjs': BUILD / 'index.mjs', 'README.md': SDK / 'README.md',
-        'python/blood_native_kit.py': SDK / 'python/blood_native_kit.py',
+        'python/dormer.py': SDK / 'python/dormer.py',
     }
-    copies['lib/libbnk.dylib' if DARWIN else 'lib/libbnk.so'] = BUILD / ('libbnk.dylib' if DARWIN else 'libbnk.so')
+    if DARWIN:
+        copies['bin/dormer-worker'] = BUILD / 'dormer-worker'
+    lib = 'libdormer.dylib' if DARWIN else 'libdormer.so'
+    copies['lib/' + lib] = BUILD / lib
     for target, source in copies.items():
         path = package / target
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,7 +144,7 @@ def assemble(package, work):
         ignore.append('Desktop')
     shutil.copytree(SDK / 'examples', package / 'examples', dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(*ignore))
-    catalog = json.loads(subprocess.check_output([package / 'bin/bnk', 'list']))
+    catalog = json.loads(subprocess.check_output([package / 'bin/dormer', 'list']))
     (package / 'lib/index.d.mts').write_text(declarations(catalog))
     (package / 'tools.json').write_text(json.dumps(catalog, indent=2) + '\n')
 
@@ -137,13 +155,16 @@ def main():
         stage = Path(staging)
         package = stage / NAME
         assemble(package, stage / 'source')
-        archive = stage / f'{NAME}-{SLICE}.zip'
+        variant = '-Metal' if METAL else ''
+        archive = stage / f'{NAME}{variant}-{SLICE}.zip'
         shutil.make_archive(str(archive.with_suffix('')), 'zip', stage, NAME)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         checksum = archive.with_suffix('.zip.sha256')
         checksum.write_text(f'{digest}  {archive.name}\n')
-        subprocess.run([sys.executable, ROOT / 'tests/sdk.py', archive], check=True)
-        products = [package, archive, checksum]
+        env = dict(os.environ, DORMER_SCENE_RENDERER='vello') if METAL else os.environ
+        subprocess.run([sys.executable, '-B', ROOT / 'tests/sdk.py', archive], env=env, check=True)
+        # An optional Metal build must leave the installed default package intact.
+        products = [archive, checksum] if METAL else [package, archive, checksum]
         backups = stage / 'previous'
         backups.mkdir()
         published = []

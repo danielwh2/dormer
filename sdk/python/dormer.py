@@ -1,4 +1,4 @@
-"""Synchronous, standard-library client for one isolated bnk session (Python 3.9+)."""
+"""Synchronous, standard-library client for one isolated dormer session (Python 3.9+)."""
 from __future__ import annotations
 
 import base64
@@ -10,7 +10,7 @@ from typing import Any, Optional, Union
 import uuid
 
 
-class KitError(RuntimeError):
+class DormerError(RuntimeError):
     def __init__(self, tool: str, message: str, code: str = "client"):
         self.code = code
         super().__init__(f'{tool}: {message}')
@@ -22,7 +22,7 @@ class Session:
     """Own one child process. Calls are serialized and block until the runtime replies."""
 
     def __init__(self, executable: Optional[Union[str, Path]] = None):
-        self._binary = executable or Path(__file__).resolve().parents[1] / 'bin/bnk'
+        self._binary = executable or Path(__file__).resolve().parents[1] / 'bin/dormer'
         self._lock = Lock()
         self._process = subprocess.Popen([self._binary, 'session'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -60,11 +60,11 @@ class Session:
         request = json.dumps({'name': tool, 'arguments': arguments}, allow_nan=False,
                              separators=(',', ':'), ensure_ascii=False).encode('utf-8')
         if len(request) > 1048576:
-            raise KitError(tool, 'Request exceeds 1 MiB')
+            raise DormerError(tool, 'Request exceeds 1 MiB')
         with self._lock:
             proc = self._process
             if proc.stdin.closed:
-                raise KitError(tool, 'Session is closed')
+                raise DormerError(tool, 'Session is closed')
             try:
                 proc.stdin.write(request + b'\n')
                 proc.stdin.flush()
@@ -73,13 +73,13 @@ class Session:
                     raise ValueError('Expected an object')
             except (OSError, ValueError) as error:
                 self._shutdown()
-                raise KitError(tool, 'Lost or invalid session response') from error
+                raise DormerError(tool, 'Lost or invalid session response') from error
             except BaseException:
                 # An interrupted read leaves the request outcome unknown.
                 self._shutdown()
                 raise
         if 'error' in result:
-            raise KitError(tool, result['error'], result.get('code', 'operation_failed'))
+            raise DormerError(tool, result['error'], result.get('code', 'operation_failed'))
         return result
 
     def open(self, url: str, **options: Any) -> Tab:
@@ -95,7 +95,7 @@ class Session:
         except BaseException:
             try:
                 tab.close()
-            except KitError:
+            except DormerError:
                 pass
             raise
         return tab
@@ -115,7 +115,7 @@ class Tab:
     def __exit__(self, kind, *_):
         try:
             self.close()
-        except KitError:
+        except DormerError:
             if kind is None:
                 raise
 
@@ -126,9 +126,9 @@ class Tab:
 
     def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
         if self._closed:
-            raise KitError(tool, 'Tab is closed')
+            raise DormerError(tool, 'Tab is closed')
         if not tool.startswith('preview_') or tool in ('preview_open', 'preview_close'):
-            raise KitError(tool, 'Expected an operation on an existing tab')
+            raise DormerError(tool, 'Expected an operation on an existing tab')
         arguments['tabId'] = self.id
         return self._session.call(tool, **arguments)
 

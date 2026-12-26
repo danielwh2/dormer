@@ -13,7 +13,7 @@ BOOL Permitted(NSURL *url, NSURL *origin, BOOL local) {
         && origin.port.integerValue == url.port.integerValue;
 }
 
-@implementation BNKTab (Network)
+@implementation DMRTab (Network)
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
         decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     BOOL safe = Permitted(action.request.URL,self.origin,self.local);
@@ -90,10 +90,10 @@ BOOL Permitted(NSURL *url, NSURL *origin, BOOL local) {
     NSMutableArray *batch = [NSMutableArray array];
     for (NSString *name in values) {
         id value = values[name];
-        if (![name hasPrefix:@"bnk_test_"] || name.length > 64 || ![value isKindOfClass:NSString.class] || [value length] > 64 ||
+        if (![name hasPrefix:@"dormer_test_"] || name.length > 64 || ![value isKindOfClass:NSString.class] || [value length] > 64 ||
             [name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789_"].invertedSet].location != NSNotFound ||
             [value rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
-            return done(Problem(@"policy",@"Use bnk_test_ keys and short alphanumeric values"));
+            return done(Problem(@"policy",@"Use dormer_test_ keys and short alphanumeric values"));
         NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:@{NSHTTPCookieName:name,NSHTTPCookieValue:value,
             NSHTTPCookieOriginURL:self.web.URL,NSHTTPCookiePath:@"/"}];
         if (!cookie) return done(Failure(@"Invalid preference"));

@@ -1,34 +1,39 @@
 namespace kit.cabi
 
-/// Returns the full byte count. If capacity was insufficient, call bnk_read once with that size.
-@export("bnk_call")
+/// Returns the full byte count. If capacity was insufficient, call dormer_read once with that size.
+@export("dormer_call")
 pub fn call(name: [u8], args: [u8], mut out: [u8]) -> u64 {
     provide { kit.Native } {
         let cmd = std.text.from_utf8_slice(name) ?? ""
         let input = std.text.from_utf8_slice(args) ?? ""
-        let response = if cmd == "list" { kit.catalog() } else { kit.call(cmd, input) }
-        let size = kit.Native.save(response)
+        let size = if cmd == "list" { kit.Native.save(kit.catalog()) } else { kit.dispatch(cmd, input) }
         if size <= out.len() { return kit.Native.read(mut out) }
         size
     }
 }
 
-@export("bnk_read")
+@export("dormer_read")
 pub fn read(mut out: [u8]) -> u64 {
     provide { kit.Native } { kit.Native.read(mut out) }
 }
 
 /// Borrowed WKWebView address, valid on the main thread until preview_close.
-@export("bnk_view")
+@export("dormer_view")
 pub fn view_address(tab: [u8]) -> u64 {
     provide { kit.Native } { kit.Native.view(tab) }
 }
 
-@export("bnk_version")
+/// Borrowed Scene NSView, valid on the main thread until preview_close.
+@export("dormer_scene_view")
+pub fn scene_view_address(tab: [u8]) -> u64 {
+    provide { kit.Native } { kit.Native.scene_view(tab) }
+}
+
+@export("dormer_version")
 pub fn version() -> u64 { 2 }
 
 /// Same envelope as a v2 session, completed synchronously on the host thread.
-@export("bnk_request")
+@export("dormer_request")
 pub fn request(line: [u8], mut out: [u8]) -> u64 {
     provide { kit.Native } {
         let result = kit.command(std.text.from_utf8_slice(line) ?? "")

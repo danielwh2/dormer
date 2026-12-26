@@ -3,17 +3,17 @@ Package {
     caps: []
     deps: [Dep { name: "registry" }, Dep { name: "contract" }, Dep { name: "web" }]
     ffi: Ffi {
-        symbols: ["bnk_host_*"]
+        symbols: ["dormer_host_*"]
         macos: Link {
             c_sources: ["native/host.m", "native/stream.m", "native/scheme.m", "native/web.m", "native/windows.m", "native/input.m", "native/perception.m", "native/network.m", "native/files.m", "native/snapshot.m", "native/media.m", "native/scene_bridge.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            ld_flags: ["-Lengine/target/release"]
-            libs: ["z", "bnk_scene"]
-            frameworks: ["Foundation", "AppKit", "WebKit", "AVFoundation", "VideoToolbox", "CoreMedia", "CoreVideo", "CoreGraphics", "CoreText", "IOSurface", "CoreFoundation", "ImageIO", "UniformTypeIdentifiers"]
+            ld_flags: ["-Lbuild"]
+            libs: ["z", "dormer_scene"]
+            frameworks: ["Foundation", "AppKit", "WebKit", "AVFoundation", "VideoToolbox", "CoreMedia", "CoreVideo", "CoreGraphics", "CoreText", "IOSurface", "QuartzCore", "Metal", "OpenGL", "CoreFoundation", "ImageIO", "UniformTypeIdentifiers"]
         }
         linux: Link {
             c_sources: ["native/linux/json.c", "native/linux/host.c", "native/linux/stream.c", "native/linux/snapshot.c", "native/linux/browser.c", "native/linux/media.c"]
-            c_flags: ["-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations", "-Wno-visibility", "-I/usr/include/webkitgtk-4.1", "-I/usr/include/gtk-3.0", "-I/usr/include/pango-1.0", "-I/usr/include/cairo", "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/at-spi2-atk/2.0", "-I/usr/include/at-spi-2.0", "-I/usr/include/atk-1.0", "-I/usr/include/dbus-1.0", "-I/usr/lib/dbus-1.0/include", "-I/usr/include/fribidi", "-I/usr/include/pixman-1", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/libpng16", "-I/usr/include/gio-unix-2.0", "-I/usr/include/libsoup-3.0", "-I/usr/include/glib-2.0", "-I/usr/lib/glib-2.0/include", "-I/usr/include/sysprof-6", "-I/usr/include/libavformat", "-I/usr/include/libavcodec", "-I/usr/include/libavutil", "-I/usr/include/libswscale", "-I/usr/include/libswresample"],
+            c_flags: ["-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations", "-Wno-visibility"],
             include_dirs: ["native/linux"]
             libs: ["webkit2gtk-4.1", "javascriptcoregtk-4.1", "gtk-3", "gdk-3", "cairo", "cairo-gobject", "gdk_pixbuf-2.0", "pango-1.0", "pangocairo-1.0", "glib-2.0", "gobject-2.0", "gio-2.0", "soup-3.0", "avformat", "avcodec", "avutil", "swscale", "swresample", "z", "m", "pthread"]
         }

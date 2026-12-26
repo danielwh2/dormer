@@ -1,0 +1,78 @@
+{
+  "transport": "in-process C ABI",
+  "fixture_sha256": "3694ad5b2b57b6865a4be56c636832ee512f217e267866efc773db033cd5660d",
+  "dylib_sha256": "473c49a745984513d9dd0e18dab30f9fbcabcf7e0852ed7b434e509eb96cc2b2",
+  "open_query_ms": 3.283,
+  "first_render_ms": 7.196,
+  "repeat_ms": [
+    0.64,
+    0.646,
+    0.631,
+    0.681,
+    0.858,
+    0.676,
+    0.598,
+    0.632
+  ],
+  "repeat_median_ms": 0.643,
+  "fresh_frame_ms": [
+    5.868,
+    5.642,
+    5.304,
+    5.23,
+    5.902,
+    5.31,
+    5.264,
+    4.96
+  ],
+  "fresh_median_ms": 5.307,
+  "fork_edit_query_diff_ms": [
+    5.647,
+    5.574,
+    5.107,
+    5.561,
+    5.525,
+    5.377,
+    5.328,
+    5.299
+  ],
+  "fork_median_ms": 5.451,
+  "png_sha256": "dc98c52a1a02d2cee1cc303f29c2626898c76fe354706cad7b3b3a0bd66a74ab",
+  "png_bytes": 405124,
+  "media": [
+    {
+      "codec": "h264",
+      "frames": 8,
+      "fps": 30,
+      "ssim": 0.992505,
+      "frame_ssim": [
+        0.989872,
+        0.992375,
+        0.99241,
+        0.992596,
+        0.992234,
+        0.993192,
+        0.99331,
+        0.99405
+      ],
+      "hardware": true
+    },
+    {
+      "codec": "hevc",
+      "frames": 8,
+      "fps": 30,
+      "ssim": 0.990602,
+      "frame_ssim": [
+        0.988488,
+        0.990563,
+        0.990413,
+        0.990749,
+        0.990032,
+        0.991375,
+        0.991263,
+        0.99193
+      ],
+      "hardware": true
+    }
+  ]
+}

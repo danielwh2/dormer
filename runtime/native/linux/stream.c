@@ -1,4 +1,4 @@
-#include "bnk.h"
+#include "dormer.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -102,10 +102,10 @@ static gpointer Reader(gpointer data) {
 static void Start(void) {
     lanes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     started = 1;
-    g_thread_unref(g_thread_new("bnk.reader", Reader, NULL));
+    g_thread_unref(g_thread_new("dormer.reader", Reader, NULL));
 }
 
-uint64_t bnk_host_begin(const void *bytes, size_t size) {
+uint64_t dormer_host_begin(const void *bytes, size_t size) {
     free(request_id);
     if (size) {
         request_id = g_malloc(size);
@@ -169,7 +169,7 @@ static void RunLane(const char *key) {
     Invoke(job->domain, job->name, job->args, job->script, reply);
 }
 
-void BNKEnqueue(const char *domain, const char *name, JVal *args, const char *script) {
+void DMREnqueue(const char *domain, const char *name, JVal *args, const char *script) {
     Job *job = g_new0(Job, 1);
     job->domain = g_strdup(domain);
     job->name = g_strdup(name);
@@ -200,7 +200,7 @@ void BNKEnqueue(const char *domain, const char *name, JVal *args, const char *sc
     RunLane(key);
 }
 
-uint64_t bnk_host_ticket(void) {
+uint64_t dormer_host_ticket(void) {
     if (!ticket) return 0;
     uint64_t size = StoreBytes(ticket, ticket_len);
     free(ticket);
@@ -209,7 +209,7 @@ uint64_t bnk_host_ticket(void) {
     return size;
 }
 
-uint64_t bnk_host_line(void) {
+uint64_t dormer_host_line(void) {
     if (!started) Start();
     ticket = NULL;
     ticket_len = 0;

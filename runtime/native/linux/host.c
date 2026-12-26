@@ -1,4 +1,4 @@
-#include "bnk.h"
+#include "dormer.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -18,9 +18,9 @@ uint64_t StoreBytes(const void *bytes, size_t length) {
     return length;
 }
 
-uint64_t bnk_host_save(const void *bytes, size_t length) { return StoreBytes(bytes, length); }
+uint64_t dormer_host_save(const void *bytes, size_t length) { return StoreBytes(bytes, length); }
 
-uint64_t bnk_host_read(void *out, size_t capacity) {
+uint64_t dormer_host_read(void *out, size_t capacity) {
     size_t length = slot_len;
     if (capacity >= length) {
         if (length && slot) memcpy(out, slot, length);
@@ -40,7 +40,7 @@ static void KnowMain(void) {
 
 static int MainThread(void) { return main_known && pthread_equal(pthread_self(), main_thread); }
 
-uint64_t bnk_host_view(const void *tab, size_t length) {
+uint64_t dormer_host_view(const void *tab, size_t length) {
     if (!MainThread()) return 0;
     char *key = malloc(length + 1);
     if (!key) return 0;
@@ -50,6 +50,9 @@ uint64_t bnk_host_view(const void *tab, size_t length) {
     free(key);
     return (uintptr_t)view;
 }
+
+// Linux links no Scene engine, so there is never a Scene view to lend.
+uint64_t dormer_host_scene_view(const void *tab, size_t length) { (void)tab; (void)length; return 0; }
 
 // Pump events even when the stdio peer has no work. A GUI embedder supplies its own
 // outer loop. Native callbacks never call back into the Blood runtime.
@@ -153,7 +156,7 @@ void Invoke(const char *domain, const char *name, JVal *args, const char *script
     job->reply = done;
     job->name = g_strdup(name);
     job->args = jclone(args);
-    g_thread_unref(g_thread_new("bnk.media", MediaWorker, job));
+    g_thread_unref(g_thread_new("dormer.media", MediaWorker, job));
 }
 
 // ---- C boundary ----
@@ -170,7 +173,7 @@ static void SyncDone(void *ud, JVal *result) {
     sync->done = 1;
 }
 
-uint64_t bnk_host_perform(const void *cap, size_t capLen, const void *cmd, size_t n,
+uint64_t dormer_host_perform(const void *cap, size_t capLen, const void *cmd, size_t n,
                           const void *json, size_t length, const void *script, size_t len) {
     KnowMain();
     static int busy;
@@ -193,7 +196,7 @@ uint64_t bnk_host_perform(const void *cap, size_t capLen, const void *cmd, size_
         return size;
     }
     if (Streaming()) {
-        BNKEnqueue(domain, name, args, body);
+        DMREnqueue(domain, name, args, body);
         g_free(domain); g_free(name); g_free(body);
         return 0;
     }
@@ -210,4 +213,3 @@ uint64_t bnk_host_perform(const void *cap, size_t capLen, const void *cmd, size_
     free(text);
     return size;
 }
-

@@ -1,4 +1,4 @@
-#include "bnk.h"
+#include "dormer.h"
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,7 +167,7 @@ static void BuildWindow(Tab *tab, int visible) {
     GtkWidget *holder;
     if (visible) {
         holder = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        gtk_window_set_title(GTK_WINDOW(holder), "Blood Native Kit");
+        gtk_window_set_title(GTK_WINDOW(holder), "Dormer");
         gtk_window_set_default_size(GTK_WINDOW(holder), tab->width, tab->height);
     } else {
         holder = gtk_offscreen_window_new();
@@ -271,14 +271,14 @@ static void PageScript(Tab *tab, const char *body, JVal *args, int isolated, Rep
     char *json = args ? jencode(args, NULL) : g_strdup("{}");
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&builder, "{sv}", "__bnk", g_variant_new_string(json));
+    g_variant_builder_add(&builder, "{sv}", "__dormer", g_variant_new_string(json));
     GVariant *params = g_variant_ref_sink(g_variant_builder_end(&builder));
     char *wrapped = g_strdup_printf(
-        "const options = __bnk && __bnk.length ? JSON.parse(__bnk) : {};\n%s", body);
+        "const options = __dormer && __dormer.length ? JSON.parse(__dormer) : {};\n%s", body);
     JsCtx *ctx = g_new0(JsCtx, 1);
     ctx->reply = reply;
     webkit_web_view_call_async_javascript_function(tab->web, wrapped, -1, params,
-        isolated ? "bnk-automation" : NULL, NULL, NULL, OnJsDone, ctx);
+        isolated ? "dormer-automation" : NULL, NULL, NULL, OnJsDone, ctx);
     g_variant_unref(params);
     g_free(wrapped);
     g_free(json);
@@ -824,7 +824,7 @@ static void InputJsDone(void *ud, JVal *js) {
         InputFinish(ctx, OkResult());
         return;
     }
-    PageScript(tab, "return await globalThis.bnkMouseUp", NULL, 1, Reply_New(InputMouseAck, ctx));
+    PageScript(tab, "return await globalThis.dormerMouseUp", NULL, 1, Reply_New(InputMouseAck, ctx));
 }
 
 static void Input(Tab *tab, JVal *args, const char *script, Reply *reply) {
@@ -952,7 +952,7 @@ static void Cookies(Tab *tab, JVal *values, Reply *reply) {
     for (int i = 0; i < values->nfields; i++) {
         const char *name = values->fields[i].key;
         JVal *value = values->fields[i].val;
-        int valid = g_str_has_prefix(name, "bnk_test_") && strlen(name) <= 64 &&
+        int valid = g_str_has_prefix(name, "dormer_test_") && strlen(name) <= 64 &&
                     value->kind == J_STR && strlen(value->str) <= 64;
         for (const char *c = name; valid && *c; c++)
             if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) valid = 0;
@@ -962,7 +962,7 @@ static void Cookies(Tab *tab, JVal *values, Reply *reply) {
             if (u) g_uri_unref(u);
             g_list_free_full(batch, (GDestroyNotify)soup_cookie_free);
             g_free(ctx);
-            Reply_Send(reply, Problem("policy", "Use bnk_test_ keys and short alphanumeric values"));
+            Reply_Send(reply, Problem("policy", "Use dormer_test_ keys and short alphanumeric values"));
             return;
         }
         SoupCookie *cookie = soup_cookie_new(name, value->str, host, "/", -1);
@@ -1640,8 +1640,8 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
 
     WebKitWebsiteDataManager *manager;
     if (profile) {
-        char *data = g_build_filename(g_get_user_data_dir(), "blood-native-kit", "profiles", profile, "data", NULL);
-        char *cache = g_build_filename(g_get_user_data_dir(), "blood-native-kit", "profiles", profile, "cache", NULL);
+        char *data = g_build_filename(g_get_user_data_dir(), "dormer", "profiles", profile, "data", NULL);
+        char *cache = g_build_filename(g_get_user_data_dir(), "dormer", "profiles", profile, "cache", NULL);
         g_mkdir_with_parents(data, 0700);
         g_mkdir_with_parents(cache, 0700);
         manager = webkit_website_data_manager_new("base-data-directory", data, "base-cache-directory", cache, NULL);
@@ -1675,7 +1675,7 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
     // Materialize the isolated automation world so its globals survive between calls.
     {
         WebKitUserScript *seed = webkit_user_script_new_for_world("0;", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, "bnk-automation", NULL, NULL);
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, "dormer-automation", NULL, NULL);
         webkit_user_content_manager_add_script(ucm, seed);
         webkit_user_script_unref(seed);
     }
@@ -1715,14 +1715,14 @@ static void Open(const char *key, JVal *args, const char *hook, double timeout, 
             "{\"trigger\":{\"url-filter\":\"/ads/\"},\"action\":{\"type\":\"block\"}},"
             "{\"trigger\":{\"url-filter\":\"/tracker/\"},\"action\":{\"type\":\"block\"}}]";
         char *uuid = g_uuid_string_random();
-        char *dir = g_build_filename(g_get_tmp_dir(), "bnk-filters", uuid, NULL);
+        char *dir = g_build_filename(g_get_tmp_dir(), "dormer-filters", uuid, NULL);
         g_free(uuid);
         g_mkdir_with_parents(dir, 0700);
         WebKitUserContentFilterStore *store = webkit_user_content_filter_store_new(dir);
         g_free(dir);
         ctx->store = g_object_ref(store);
         GBytes *source = g_bytes_new(rules, strlen(rules));
-        webkit_user_content_filter_store_save(store, "bnk.assets.v2", source, NULL, OpenFilterDone, ctx);
+        webkit_user_content_filter_store_save(store, "dormer.assets.v2", source, NULL, OpenFilterDone, ctx);
         g_bytes_unref(source);
         g_object_unref(store);
         return;

@@ -8,3 +8,4 @@ dist/
 node_modules/
 *.pyc
 engine/target/
+/scene-engine-rfc.md

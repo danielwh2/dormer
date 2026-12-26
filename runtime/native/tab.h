@@ -4,7 +4,7 @@
 
 extern id<WKURLSchemeHandler> Assets(NSString *path);
 
-@interface BNKTab : NSObject <WKScriptMessageHandler>
+@interface DMRTab : NSObject <WKScriptMessageHandler>
 @property(strong) WKWebView *web;
 @property(strong) NSWindow *window;
 @property(strong) NSString *key;
@@ -25,26 +25,27 @@ extern id<WKURLSchemeHandler> Assets(NSString *path);
 - (void)event:(NSString *)type data:(Object)data;
 - (void)eventV3:(NSString *)type data:(Object)data;
 @end
-@interface BNKTab (Network) <WKNavigationDelegate>
+@interface DMRTab (Network) <WKNavigationDelegate>
 - (void)cookies:(id)values done:(Reply)done;
 - (void)navigate:(NSString *)name url:(NSURL *)url timeout:(double)timeout done:(Reply)done;
 @end
-@interface BNKTab (Files) <WKUIDelegate,WKDownloadDelegate>
+@interface DMRTab (Files) <WKUIDelegate,WKDownloadDelegate>
 - (void)cancelTransfers;
 - (void)acceptDownload:(WKDownload *)download;
 - (Object)prepareUpload:(NSString *)name;
 @end
+void ForgetWKScenes(NSString *key);
 Object SceneRustCall(NSString *name, Object args);
-BOOL BNKCanAddTab(NSString *key);
-BNKTab *BNKTabForKey(NSString *key);
+void DispatchScene(NSString *name, Object args, Reply done);
+DMRTab *DMRTabForKey(NSString *key);
 BOOL Local(NSURL *url);
 BOOL Permitted(NSURL *url, NSURL *origin, BOOL local);
 void Append(NSMutableArray *list, id value);
 Reply Deadline(double seconds, Reply done);
-void BNKCancelTransfers(BNKTab *tab);
-void Present(BNKTab *tab, BOOL offscreen);
-Object Handoff(BNKTab *tab, BOOL show);
-void PageScript(BNKTab *tab, NSString *body, Object args, BOOL isolated, Reply done);
-void Perceive(BNKTab *tab, NSString *name, Object args, NSString *script, Reply done);
-void Input(BNKTab *tab, Object args, NSString *script, Reply done);
-void Popup(BNKTab *tab, NSURL *url);
+void DMRCancelTransfers(DMRTab *tab);
+void Present(DMRTab *tab, BOOL offscreen);
+Object Handoff(DMRTab *tab, BOOL show);
+void PageScript(DMRTab *tab, NSString *body, Object args, BOOL isolated, Reply done);
+void Perceive(DMRTab *tab, NSString *name, Object args, NSString *script, Reply done);
+void Input(DMRTab *tab, Object args, NSString *script, Reply done);
+void Popup(DMRTab *tab, NSURL *url);

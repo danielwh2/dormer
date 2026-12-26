@@ -1,5 +1,37 @@
 namespace web
 
+/// Both scripts need current viewport coordinates, including after scrollIntoView.
+fn with_boxes(body: str) -> str {
+    let boxes = r#"
+        function boxOf(el, checkHit=false) {
+          let {x,y,width,height} = el.getBoundingClientRect();
+          for (;;) {
+            if (checkHit) {
+              const hit = el.getRootNode().elementFromPoint(x+width/2,y+height/2);
+              if (!hit || !el.contains(hit)) throw Error('Target is covered or outside the viewport');
+            }
+            const doc = el.ownerDocument;
+            if (doc===document) return {x,y,width,height};
+            const frame = doc.defaultView?.frameElement;
+            if (!frame?.isConnected || frame.contentDocument!==doc) throw Error('Stale frame');
+            const win = frame.ownerDocument.defaultView, style = win.getComputedStyle(frame);
+            const left = x+frame.clientLeft+parseFloat(style.paddingLeft);
+            const top = y+frame.clientTop+parseFloat(style.paddingTop);
+            // Convert all corners through WebKit, including transforms on the frame's ancestors.
+            const points = [[0,0],[width,0],[0,height],[width,height]].map(([dx,dy])=>
+              win.webkitConvertPointFromNodeToPage(frame,new win.WebKitPoint(left+dx,top+dy)));
+            const xs = points.map(p=>p.x-win.scrollX), ys = points.map(p=>p.y-win.scrollY);
+            x = Math.min(...xs);
+            y = Math.min(...ys);
+            width = Math.max(...xs)-x;
+            height = Math.max(...ys)-y;
+            el = frame;
+          }
+        }
+    "#
+    "${boxes}${body}"
+}
+
 /// The automation scripts run in a private content world. Only the console hook,
 /// explicit evaluation and local app event delivery run with page globals.
 pub fn script(name: str) -> str {
@@ -30,7 +62,7 @@ pub fn script(name: str) -> str {
                 try { return sendRequest.apply(this,args); }
                 catch (e) { this.removeEventListener('loadend',end); end(); throw e; }
               };
-              Object.defineProperty(window,'__bnkIdle',{get:()=>!active && performance.now()-changed>=300});
+              Object.defineProperty(window,'__dormerIdle',{get:()=>!active && performance.now()-changed>=300});
               addEventListener('error', e => send('error', [e.message]));
               addEventListener('unhandledrejection', e => send('error', [e.reason]));
             })();
@@ -42,10 +74,10 @@ pub fn script(name: str) -> str {
             if (condition==='text') return document.body?.innerText.includes(value) || false;
             if (condition==='url') return location.href.includes(value);
             if (condition!=='network_idle') throw Error('Invalid wait condition');
-            return document.readyState==='complete' && window.__bnkIdle===true &&
+            return document.readyState==='complete' && window.__dormerIdle===true &&
               performance.getEntriesByType('resource').every(r=>performance.now()-r.responseEnd>=300);
         "#,
-        "preview_snapshot" => r#"
+        "preview_snapshot" => with_boxes(r#"
             const roles = {a:'link',button:'button',textarea:'textbox',select:'combobox',
               img:'img',nav:'navigation',main:'main',li:'listitem',ul:'list',ol:'list',
               h1:'heading',h2:'heading',h3:'heading',h4:'heading',h5:'heading',h6:'heading'};
@@ -54,18 +86,15 @@ pub fn script(name: str) -> str {
             const epoch = crypto.getRandomValues(new Uint32Array(1))[0];
             const interactiveElements = [], accessibilityTree = [];
             let budget = 5000;
-            function visit(root,dx,dy,depth) {
+            function visit(root,depth) {
               if (depth>16) return;
               const walker = root.ownerDocument?.createTreeWalker(root,1) || root.createTreeWalker(root,1);
               for (let el; budget>0 && refs.size<300 && (el=walker.nextNode());) {
               budget--;
-              const r = el.getBoundingClientRect();
-              const box = {x:r.x+dx,y:r.y+dy,width:r.width,height:r.height};
-              if (el.shadowRoot) visit(el.shadowRoot,dx,dy,depth+1);
-              if (el.localName==='iframe' && el.contentDocument)
-                visit(el.contentDocument,box.x+el.clientLeft,box.y+el.clientTop,depth+1);
-              if (!el.getClientRects().length || el.closest('[aria-hidden=true], [inert]') ||
-                  getComputedStyle(el).visibility !== 'visible') continue;
+              if (el.closest('[aria-hidden=true], [inert]')) continue;
+              if (el.shadowRoot) visit(el.shadowRoot,depth+1);
+              if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+              if (el.localName==='iframe' && el.contentDocument) visit(el.contentDocument,depth+1);
               const tag = el.localName;
               const role = el.getAttribute('role') || (tag==='input' ? input[el.type]||'textbox' : roles[tag]);
               const active = el.tabIndex>=0 || el.isContentEditable || el.hasAttribute('onclick') ||
@@ -76,20 +105,20 @@ pub fn script(name: str) -> str {
               const name = (label || el.getAttribute('aria-label') || el.labels?.[0]?.innerText ||
                 el.alt || el.innerText || el.placeholder || el.title || '').trim().slice(0,256);
               const ref = 'e'+epoch+'-'+refs.size;
-              refs.set(ref,{el,dx,dy});
-              const node = {ref,box,role:role||'generic',name,disabled:!!el.disabled,tag};
+              refs.set(ref,el);
+              const node = {ref,box:boxOf(el),role:role||'generic',name,disabled:el.matches(':disabled'),tag};
               accessibilityTree.push(node);
               if (active) interactiveElements.push({...node,mark:interactiveElements.length+1,locator:'aria-ref='+ref});
               }
             }
-            visit(document,0,0,0);
+            visit(document,0);
             return {visibleText:(document.body?.innerText||'').slice(0,20000),
               dom:document.documentElement.outerHTML.slice(0,64000),interactiveElements,accessibilityTree};
-        "#,
-        "preview_act" => r#"
+        "#),
+        "preview_act" => with_boxes(r#"
             const {locator,x,y,action,text,clear,deltaX=0,deltaY=0} = options;
             const ref = locator?.startsWith('aria-ref=') ? globalThis.refs?.get(locator.slice(9)) : null;
-            const resolve = () => locator?.startsWith('aria-ref=') ? ref?.el :
+            const resolve = () => locator?.startsWith('aria-ref=') ? ref :
               locator ? document.querySelector(locator) : x!=null ? document.elementFromPoint(x,y) :
               action==='scroll' ? window : document.activeElement;
             const end = performance.now()+Math.max(0,(options.timeoutMs??15000)-150);
@@ -97,29 +126,45 @@ pub fn script(name: str) -> str {
             while (!el && !locator?.startsWith('aria-ref=') && performance.now()<end) {
               await new Promise(done=>setTimeout(done,30)); el = resolve();
             }
-            if (!el || el.isConnected===false || el.disabled) throw Error('Missing, stale or disabled target');
+            function checkTarget() {
+              if (!el || el.isConnected===false || el.matches?.(':disabled')) throw Error('Missing, stale or disabled target');
+            }
+            checkTarget();
             if (action==='select_option') {
-              if (el.tagName!=='SELECT' || ![...el.options].some(o=>o.value===options.value && !o.disabled))
-                throw Error('Missing option');
-              el.value=options.value;
+              if (el.tagName!=='SELECT') throw Error('Expected select');
+              const index = [...el.options].findIndex(o=>o.value===options.value && !o.matches(':disabled'));
+              if (index<0) throw Error('Missing option');
+              el.selectedIndex=index;
               for (const name of ['input','change']) el.dispatchEvent(new Event(name,{bubbles:true}));
               return true;
             }
             if (action==='upload_file' && (el.tagName!=='INPUT' || el.type!=='file' || el.ownerDocument!==document))
               throw Error('Expected a main document file input');
             if (options.native && action!=='type') {
-              // Let WebKit commit the scrolling tree before sending the first wheel event.
-              if (action==='scroll') await new Promise(resolve=>{
-                requestAnimationFrame(()=>requestAnimationFrame(resolve));
-                setTimeout(resolve,85);
-              });
-              if (locator) el.scrollIntoView({block:'nearest',behavior:'instant'});
+              const reveal = () => el.scrollIntoView({block:'nearest',behavior:'instant'});
+              const before = locator && boxOf(el);
+              if (locator) reveal();
+              const after = locator && boxOf(el);
+              // A pending scroll can move the target between mouseDown and mouseUp.
+              // Don't dispatch on a timer if WebKit hasn't committed the scrolling tree.
+              if (action==='scroll' || (locator && (before.y!==after.y || before.x!==after.x))) {
+                await new Promise((resolve,reject)=>{
+                  const timer = setTimeout(()=>reject(Error('No committed frame for input')), options.timeoutMs??15000);
+                  requestAnimationFrame(()=>requestAnimationFrame(()=>{ clearTimeout(timer); resolve(); }));
+                });
+                // Focus restoration can undo the reveal. Re-align before the single dispatch.
+                checkTarget();
+                if (locator) reveal();
+              }
               if (action==='press_key' && locator) el.focus();
-              const r = el===window ? {left:0,top:0,width:innerWidth,height:innerHeight} : el.getBoundingClientRect();
+              checkTarget();
+              const r = el===window ? {x:0,y:0,width:innerWidth,height:innerHeight} :
+                boxOf(el,locator && action!=='press_key');
+              if (locator && (!r.width || !r.height)) throw Error('Target has no visible box');
               const waitForMouseUp = action==='click' || action==='double_click';
               if (waitForMouseUp) {
                 const doc = el.ownerDocument;
-                globalThis.bnkMouseUp = new Promise(resolve=>{
+                globalThis.dormerMouseUp = new Promise(resolve=>{
                   function finish() {
                     doc.removeEventListener('mouseup',released,true);
                     clearTimeout(timer);
@@ -132,7 +177,7 @@ pub fn script(name: str) -> str {
                   doc.addEventListener('mouseup',released,true);
                 });
               }
-              return {waitForMouseUp,x:x??(r.left+r.width/2+(ref?.dx||0)),y:y??(r.top+r.height/2+(ref?.dy||0))};
+              return {waitForMouseUp,x:x??(r.x+r.width/2),y:y??(r.y+r.height/2)};
             }
             if (action==='hover') for (const name of ['mouseover','mouseenter','mousemove'])
               el.dispatchEvent(new MouseEvent(name,{bubbles:true}));
@@ -144,6 +189,7 @@ pub fn script(name: str) -> str {
             if (action==='click') { el.scrollIntoView({block:'nearest'}); el.focus(); el.click(); }
             if (action==='type') {
               el.focus();
+              checkTarget();
               if (el.isContentEditable) el.textContent = (clear?'':el.textContent)+text;
               else {
                 if (el.readOnly || !['INPUT','TEXTAREA'].includes(el.tagName) || el.type==='file')
@@ -155,7 +201,7 @@ pub fn script(name: str) -> str {
               el.dispatchEvent(new Event('change',{bubbles:true}));
             }
             return true;
-        "#,
+        "#),
         "preview_send" => r#"return dispatchEvent(new CustomEvent('native-message',{detail:options.message}));"#,
         "preview_trace" => r#"
             const events = performance.getEntriesByType('resource').slice(-200).map(e=>({

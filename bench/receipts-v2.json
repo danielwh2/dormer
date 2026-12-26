@@ -1,0 +1,1230 @@
+{
+  "agent_sha256": "21e049451c199fef87c68638cb0ecbf555a78ce8c4ebc95c27739785c2b0c3bd",
+  "agents": [
+    {
+      "engine": "Native",
+      "five_tabs": {
+        "bytes": 103962552,
+        "processes": [
+          {
+            "phys_footprint": 22561872,
+            "phys_footprint_peak": 22676584,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 7569864,
+            "phys_footprint_peak": 7930312,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8700432,
+            "phys_footprint_peak": 8798736,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 13091584,
+            "phys_footprint_peak": 13107968,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13091584,
+            "phys_footprint_peak": 13107968,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 12944200,
+            "phys_footprint_peak": 13009736,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 12976944,
+            "phys_footprint_peak": 13009712,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13026072,
+            "phys_footprint_peak": 13058840,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 243.63,
+        "png_bytes": 355341,
+        "rgba_sha256": "128f83ebabca7e7a19087eadad4f5154a9cac8bc81378ca858222bc56aeca374"
+      }
+    },
+    {
+      "engine": "Chrome",
+      "five_tabs": {
+        "bytes": 160509352,
+        "processes": [
+          {
+            "phys_footprint": 19891832,
+            "phys_footprint_peak": 19891832,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 26658016,
+            "phys_footprint_peak": 26658016,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 7521408,
+            "phys_footprint_peak": 7521408,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21562856,
+            "phys_footprint_peak": 21562856,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21186024,
+            "phys_footprint_peak": 21186024,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21218840,
+            "phys_footprint_peak": 21218840,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21186024,
+            "phys_footprint_peak": 21186024,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21284352,
+            "phys_footprint_peak": 21284352,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 185.294,
+        "png_bytes": 261156,
+        "rgba_sha256": "322bccc617282c4d2b2dbc27b0030818825f128c2f9b71ca6341df06c941f467"
+      }
+    },
+    {
+      "engine": "Chrome",
+      "five_tabs": {
+        "bytes": 160558288,
+        "processes": [
+          {
+            "phys_footprint": 19826272,
+            "phys_footprint_peak": 19826272,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 26657992,
+            "phys_footprint_peak": 26657992,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 7472256,
+            "phys_footprint_peak": 7472256,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21595624,
+            "phys_footprint_peak": 21595624,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21202408,
+            "phys_footprint_peak": 21202408,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21235104,
+            "phys_footprint_peak": 21235104,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21202384,
+            "phys_footprint_peak": 21202384,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21366248,
+            "phys_footprint_peak": 21366248,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 186.563,
+        "png_bytes": 261156,
+        "rgba_sha256": "322bccc617282c4d2b2dbc27b0030818825f128c2f9b71ca6341df06c941f467"
+      }
+    },
+    {
+      "engine": "Native",
+      "five_tabs": {
+        "bytes": 101472088,
+        "processes": [
+          {
+            "phys_footprint": 22250576,
+            "phys_footprint_peak": 22365264,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 6849016,
+            "phys_footprint_peak": 7225848,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8061432,
+            "phys_footprint_peak": 8536568,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 12780312,
+            "phys_footprint_peak": 13124376,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 12714728,
+            "phys_footprint_peak": 13026024,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 12665576,
+            "phys_footprint_peak": 12911336,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13107992,
+            "phys_footprint_peak": 13140760,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13042456,
+            "phys_footprint_peak": 13075224,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 255.196,
+        "png_bytes": 355341,
+        "rgba_sha256": "128f83ebabca7e7a19087eadad4f5154a9cac8bc81378ca858222bc56aeca374"
+      }
+    },
+    {
+      "engine": "Native",
+      "five_tabs": {
+        "bytes": 103864248,
+        "processes": [
+          {
+            "phys_footprint": 22938680,
+            "phys_footprint_peak": 23069752,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 7340512,
+            "phys_footprint_peak": 7651808,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8389160,
+            "phys_footprint_peak": 8880680,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 12862256,
+            "phys_footprint_peak": 13173552,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13271856,
+            "phys_footprint_peak": 13615920,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 12878592,
+            "phys_footprint_peak": 13091584,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13124376,
+            "phys_footprint_peak": 13255448,
+            "process": "com.apple.WebKit.WebContent"
+          },
+          {
+            "phys_footprint": 13058816,
+            "phys_footprint_peak": 13107968,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 256.707,
+        "png_bytes": 355341,
+        "rgba_sha256": "128f83ebabca7e7a19087eadad4f5154a9cac8bc81378ca858222bc56aeca374"
+      }
+    },
+    {
+      "engine": "Chrome",
+      "five_tabs": {
+        "bytes": 160607680,
+        "processes": [
+          {
+            "phys_footprint": 19891832,
+            "phys_footprint_peak": 19891832,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 26674424,
+            "phys_footprint_peak": 26674424,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 7554224,
+            "phys_footprint_peak": 7554224,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21661208,
+            "phys_footprint_peak": 21661208,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21251536,
+            "phys_footprint_peak": 21251536,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21169640,
+            "phys_footprint_peak": 21169640,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21087696,
+            "phys_footprint_peak": 21087696,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 21317120,
+            "phys_footprint_peak": 21317120,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "workflow": {
+        "ms": 218.663,
+        "png_bytes": 261156,
+        "rgba_sha256": "322bccc617282c4d2b2dbc27b0030818825f128c2f9b71ca6341df06c941f467"
+      }
+    }
+  ],
+  "build": "26B131",
+  "chromium": "Google Chrome for Testing 159.0.8154.6",
+  "compiler": "blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)",
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "files": {
+    "bnk": {
+      "bytes": 452000,
+      "sha256": "d79b7a4f74aa1c07c5e053ac07978961c478784f3c46789f2cc5c2c0a8b314ca"
+    },
+    "chrome": {
+      "bytes": 179825568,
+      "distribution_bytes": 216095742,
+      "sha256": "605805a90bbf1ed37d35929c086a829a7b4e67d4324032e813853de61d0b7170"
+    },
+    "dylib": {
+      "bytes": 433289,
+      "sha256": "ce98fbe1ee47d09d30c26307d14cfc5abe6c69738e434cd875984119c4e451a3"
+    },
+    "electron": {
+      "bytes": 33968,
+      "distribution_bytes": 301030568,
+      "sha256": "d3be28fe434ae5e6f050b98f956728d22e034635d3b6cf97aa4684442039f63b"
+    },
+    "ffmpeg": {
+      "bytes": 426512,
+      "sha256": "7f6028378534aa10a2dfa07d807ddcc0d18c869bf5c2f64c89efcc18ee88c4ee"
+    }
+  },
+  "hardware": "Apple M4 Pro",
+  "media": [
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 78.269,
+      "output_bytes": 226274,
+      "polling_ms": 77.793,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 12.776
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 53.578,
+      "output_bytes": 160783,
+      "polling_ms": 71.319,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 18.664
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 54.278,
+      "output_bytes": 160783,
+      "polling_ms": 77.588,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 18.424
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 80.468,
+      "output_bytes": 226274,
+      "polling_ms": 132.899,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 12.427
+    },
+    {
+      "engine": "Native",
+      "job": "frame",
+      "memory": null,
+      "ms": 80.878,
+      "output_bytes": 226274,
+      "polling_ms": 129.782,
+      "rgba_sha256": "de0e59e97f334a4bb3313eb8d1e131bb0adcda0bfeef322713b6500c83b429e1",
+      "units_per_second": 12.364
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "frame",
+      "memory": null,
+      "ms": 54.266,
+      "output_bytes": 160783,
+      "polling_ms": 77.682,
+      "rgba_sha256": "92071617ccb4e9992b081987ea85f1ea58016613c0f37f07ba93005a25d1184d",
+      "units_per_second": 18.428
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 160.278,
+      "output_bytes": 243102,
+      "polling_ms": 187.708,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 74.87
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 846.76,
+      "output_bytes": 214857,
+      "polling_ms": 1050.471,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 14.172
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 1193.621,
+      "output_bytes": 214857,
+      "polling_ms": 781.192,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 10.053
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 177.824,
+      "output_bytes": 243102,
+      "polling_ms": 188.143,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 67.482
+    },
+    {
+      "engine": "Native",
+      "job": "sheet",
+      "memory": null,
+      "ms": 145.897,
+      "output_bytes": 243102,
+      "polling_ms": 183.649,
+      "rgba_sha256": "fffb3fab0528310dcb46618e5bc04c802c6f2c2129097726d3ec0e70c108dafa",
+      "units_per_second": 82.25
+    },
+    {
+      "engine": "FFmpeg",
+      "job": "sheet",
+      "memory": null,
+      "ms": 743.836,
+      "output_bytes": 214857,
+      "polling_ms": 782.101,
+      "rgba_sha256": "e27f8462b7e8a72e4b3e470b23ceacb6906ebbf99320acaccff751e80f49dea4",
+      "units_per_second": 16.133
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10502960,
+        "phys_footprint_peak": 10502960
+      },
+      "ms": 905.98,
+      "output_bytes": 8251889,
+      "polling_ms": 914.557,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 397.36
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 57623416,
+        "phys_footprint_peak": 57623416
+      },
+      "ms": 966.659,
+      "output_bytes": 9003665,
+      "polling_ms": 991.863,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 372.417
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 55788408,
+        "phys_footprint_peak": 55788408
+      },
+      "ms": 1074.979,
+      "output_bytes": 9003665,
+      "polling_ms": 987.824,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 334.89
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10371864,
+        "phys_footprint_peak": 10371864
+      },
+      "ms": 938.449,
+      "output_bytes": 8251889,
+      "polling_ms": 924.51,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 383.612
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 10322712,
+        "phys_footprint_peak": 10322712
+      },
+      "ms": 887.908,
+      "output_bytes": 8251889,
+      "polling_ms": 964.209,
+      "ssim": 0.998518,
+      "ssim_as_tagged": 0.974448,
+      "units_per_second": 405.447
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "h264",
+      "memory": {
+        "phys_footprint": 54739832,
+        "phys_footprint_peak": 54739832
+      },
+      "ms": 976.267,
+      "output_bytes": 9003665,
+      "polling_ms": 1043.363,
+      "ssim": 0.998706,
+      "ssim_as_tagged": 0.998706,
+      "units_per_second": 368.752
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11109144,
+        "phys_footprint_peak": 11109144
+      },
+      "ms": 691.362,
+      "output_bytes": 8845673,
+      "polling_ms": 702.579,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 520.711
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 45859680,
+        "phys_footprint_peak": 45859680
+      },
+      "ms": 1120.567,
+      "output_bytes": 9089766,
+      "polling_ms": 1149.128,
+      "ssim": 0.998886,
+      "ssim_as_tagged": 0.998886,
+      "units_per_second": 321.266
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 58000248,
+        "phys_footprint_peak": 58000248
+      },
+      "ms": 1127.113,
+      "output_bytes": 9089766,
+      "polling_ms": 1127.549,
+      "ssim": 0.998886,
+      "ssim_as_tagged": 0.998886,
+      "units_per_second": 319.4
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11191064,
+        "phys_footprint_peak": 11191064
+      },
+      "ms": 695.789,
+      "output_bytes": 8845673,
+      "polling_ms": 658.077,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 517.398
+    },
+    {
+      "color_space": "bt709",
+      "engine": "Native",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 11780888,
+        "phys_footprint_peak": 11780888
+      },
+      "ms": 640.288,
+      "output_bytes": 8845673,
+      "polling_ms": 661.362,
+      "ssim": 0.998038,
+      "ssim_as_tagged": 0.974185,
+      "units_per_second": 562.247
+    },
+    {
+      "color_space": "unknown",
+      "engine": "FFmpeg",
+      "job": "hevc",
+      "memory": {
+        "phys_footprint": 58082168,
+        "phys_footprint_peak": 58082168
+      },
+      "ms": 1080.203,
+      "output_bytes": 9089766,
+      "polling_ms": 1152.114,
+      "ssim": 0.998886,
+      "ssim_as_tagged": 0.998886,
+      "units_per_second": 333.271
+    }
+  ],
+  "page_sha256": "3694ad5b2b57b6865a4be56c636832ee512f217e267866efc773db033cd5660d",
+  "python": "Python 3.9.6",
+  "sdk": "27.2",
+  "summary": {
+    "Chrome": {
+      "cold_ms": 182.048,
+      "five_tab_bytes": 160558288,
+      "footprint_bytes": 87610696,
+      "prepared": {
+        "navigation_to_png_ms": 93.939,
+        "setup_ms": 132.936,
+        "total_ms": 226.875
+      },
+      "warm_ms": 82.862,
+      "workflow_ms": 186.563
+    },
+    "Electron": {
+      "cold_ms": 376.89,
+      "footprint_bytes": 389273744,
+      "prepared": {
+        "navigation_to_png_ms": 117.975,
+        "setup_ms": 261.754,
+        "total_ms": 380.1
+      },
+      "warm_ms": 96.642
+    },
+    "Native": {
+      "cold_ms": 240.076,
+      "five_tab_bytes": 103864248,
+      "footprint_bytes": 62786488,
+      "prepared": {
+        "navigation_to_png_ms": 27.054,
+        "setup_ms": 190.551,
+        "total_ms": 217.605
+      },
+      "warm_ms": 7.287,
+      "workflow_ms": 255.196
+    },
+    "frame": {
+      "FFmpeg": {
+        "ms": 54.266,
+        "polling_ms": 77.588,
+        "throughput": 18.428
+      },
+      "Native": {
+        "ms": 80.468,
+        "polling_ms": 129.782,
+        "throughput": 12.427
+      }
+    },
+    "h264": {
+      "FFmpeg": {
+        "footprint_bytes": 55788408,
+        "ms": 976.267,
+        "polling_ms": 991.863,
+        "ssim": 0.998706,
+        "ssim_as_tagged": 0.998706,
+        "throughput": 368.752
+      },
+      "Native": {
+        "footprint_bytes": 10371864,
+        "ms": 905.98,
+        "polling_ms": 924.51,
+        "ssim": 0.998518,
+        "ssim_as_tagged": 0.974448,
+        "throughput": 397.36
+      }
+    },
+    "hevc": {
+      "FFmpeg": {
+        "footprint_bytes": 58000248,
+        "ms": 1120.567,
+        "polling_ms": 1149.128,
+        "ssim": 0.998886,
+        "ssim_as_tagged": 0.998886,
+        "throughput": 321.266
+      },
+      "Native": {
+        "footprint_bytes": 11191064,
+        "ms": 691.362,
+        "polling_ms": 661.362,
+        "ssim": 0.998038,
+        "ssim_as_tagged": 0.974185,
+        "throughput": 520.711
+      }
+    },
+    "sheet": {
+      "FFmpeg": {
+        "ms": 846.76,
+        "polling_ms": 782.101,
+        "throughput": 14.172
+      },
+      "Native": {
+        "ms": 160.278,
+        "polling_ms": 187.708,
+        "throughput": 74.87
+      }
+    }
+  },
+  "system": "27.2.1",
+  "system_drawing": false,
+  "utc": "2026-12-23T23:35:23Z",
+  "video": {
+    "bytes": 4595902,
+    "sha256": "b205764869dee305bcda93b0dd5d40dfa24196979c602c3d5c52cfd2d7b54350"
+  },
+  "web": [
+    {
+      "captures_ms": [
+        7.106,
+        7.229,
+        6.938,
+        7.013,
+        6.919,
+        6.875,
+        6.952,
+        7.068
+      ],
+      "cold_ms": 401.918,
+      "engine": "Native",
+      "memory": {
+        "bytes": 62786488,
+        "processes": [
+          {
+            "phys_footprint": 35538048,
+            "phys_footprint_peak": 35587200,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 5947872,
+            "phys_footprint_peak": 6242784,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8110632,
+            "phys_footprint_peak": 8127016,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 13189936,
+            "phys_footprint_peak": 19186480,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 394629,
+      "prepared": {
+        "navigation_to_png_ms": 23.801,
+        "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+        "setup_ms": 183.016,
+        "total_ms": 206.817
+      },
+      "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+      "version": null
+    },
+    {
+      "captures_ms": [
+        83.481,
+        83.218,
+        83.199,
+        80.057,
+        84.838,
+        63.702,
+        68.922,
+        64.075
+      ],
+      "cold_ms": 180.872,
+      "engine": "Chrome",
+      "memory": {
+        "bytes": 89216472,
+        "processes": [
+          {
+            "phys_footprint": 15845008,
+            "phys_footprint_peak": 24020624,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 28493048,
+            "phys_footprint_peak": 49956088,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 6538344,
+            "phys_footprint_peak": 6554728,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 38340072,
+            "phys_footprint_peak": 38471144,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 301124,
+      "prepared": {
+        "navigation_to_png_ms": 93.877,
+        "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+        "setup_ms": 127.868,
+        "total_ms": 221.745
+      },
+      "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+      "version": null
+    },
+    {
+      "captures_ms": [
+        98.5,
+        90.7,
+        91.06,
+        91.973,
+        92.567,
+        92.801,
+        98.827,
+        92.394
+      ],
+      "cold_ms": 376.89,
+      "engine": "Electron",
+      "memory": {
+        "bytes": 395679912,
+        "processes": [
+          {
+            "phys_footprint": 103500008,
+            "phys_footprint_peak": 105089256,
+            "process": "Electron"
+          },
+          {
+            "phys_footprint": 261932472,
+            "phys_footprint_peak": 267781584,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 7898264,
+            "phys_footprint_peak": 7914648,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 22349168,
+            "phys_footprint_peak": 22349168,
+            "process": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 463667,
+      "prepared": {
+        "navigation_to_png_ms": 116.601,
+        "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+        "setup_ms": 258.956,
+        "total_ms": 375.557
+      },
+      "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+      "version": "44.4.0"
+    },
+    {
+      "captures_ms": [
+        83.492,
+        65.535,
+        90.99,
+        82.767,
+        80.356,
+        82.416,
+        82.702,
+        84.363
+      ],
+      "cold_ms": 182.048,
+      "engine": "Chrome",
+      "memory": {
+        "bytes": 87610696,
+        "processes": [
+          {
+            "phys_footprint": 15697528,
+            "phys_footprint_peak": 23889552,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 27051232,
+            "phys_footprint_peak": 48760056,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 6505552,
+            "phys_footprint_peak": 6521936,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 38356384,
+            "phys_footprint_peak": 38421920,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 301124,
+      "prepared": {
+        "navigation_to_png_ms": 93.939,
+        "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+        "setup_ms": 132.936,
+        "total_ms": 226.875
+      },
+      "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+      "version": null
+    },
+    {
+      "captures_ms": [
+        96.921,
+        94.286,
+        100.587,
+        103.975,
+        95.077,
+        101.308,
+        98.295,
+        100.391
+      ],
+      "cold_ms": 404.48,
+      "engine": "Electron",
+      "memory": {
+        "bytes": 388847688,
+        "processes": [
+          {
+            "phys_footprint": 103565520,
+            "phys_footprint_peak": 105154768,
+            "process": "Electron"
+          },
+          {
+            "phys_footprint": 255198576,
+            "phys_footprint_peak": 270747016,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 7783528,
+            "phys_footprint_peak": 7799912,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 22300064,
+            "phys_footprint_peak": 22300064,
+            "process": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 463667,
+      "prepared": {
+        "navigation_to_png_ms": 117.975,
+        "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+        "setup_ms": 264.861,
+        "total_ms": 382.836
+      },
+      "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+      "version": "44.4.0"
+    },
+    {
+      "captures_ms": [
+        7.631,
+        7.372,
+        7.318,
+        6.914,
+        9.592,
+        7.257,
+        6.817,
+        6.813
+      ],
+      "cold_ms": 223.571,
+      "engine": "Native",
+      "memory": {
+        "bytes": 61983576,
+        "processes": [
+          {
+            "phys_footprint": 34358376,
+            "phys_footprint_peak": 34391144,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 6308320,
+            "phys_footprint_peak": 6341088,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8077840,
+            "phys_footprint_peak": 8094224,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 13239040,
+            "phys_footprint_peak": 19055360,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 394629,
+      "prepared": {
+        "navigation_to_png_ms": 29.792,
+        "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+        "setup_ms": 199.688,
+        "total_ms": 229.48
+      },
+      "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+      "version": null
+    },
+    {
+      "captures_ms": [
+        96.363,
+        99.694,
+        99.497,
+        98.072,
+        95.055,
+        97.978,
+        92.145,
+        91.909
+      ],
+      "cold_ms": 348.85,
+      "engine": "Electron",
+      "memory": {
+        "bytes": 389273744,
+        "processes": [
+          {
+            "phys_footprint": 103696688,
+            "phys_footprint_peak": 105285936,
+            "process": "Electron"
+          },
+          {
+            "phys_footprint": 255411568,
+            "phys_footprint_peak": 270960008,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 7881880,
+            "phys_footprint_peak": 7898264,
+            "process": "Electron Helper"
+          },
+          {
+            "phys_footprint": 22283608,
+            "phys_footprint_peak": 22283608,
+            "process": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 463667,
+      "prepared": {
+        "navigation_to_png_ms": 118.346,
+        "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+        "setup_ms": 261.754,
+        "total_ms": 380.1
+      },
+      "rgba_sha256": "0ae63481af27f44c380c3aedc7e73eba51142692599a643191764383800c7d56",
+      "version": "44.4.0"
+    },
+    {
+      "captures_ms": [
+        7.702,
+        7.816,
+        9.977,
+        8.723,
+        7.955,
+        8.072,
+        7.488,
+        7.705
+      ],
+      "cold_ms": 240.076,
+      "engine": "Native",
+      "memory": {
+        "bytes": 62835520,
+        "processes": [
+          {
+            "phys_footprint": 35292240,
+            "phys_footprint_peak": 35325008,
+            "process": "bnk"
+          },
+          {
+            "phys_footprint": 5964232,
+            "phys_footprint_peak": 6259144,
+            "process": "com.apple.WebKit.Networking"
+          },
+          {
+            "phys_footprint": 8094248,
+            "phys_footprint_peak": 8127040,
+            "process": "com.apple.WebKit.GPU"
+          },
+          {
+            "phys_footprint": 13484800,
+            "phys_footprint_peak": 19301120,
+            "process": "com.apple.WebKit.WebContent"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 394629,
+      "prepared": {
+        "navigation_to_png_ms": 27.054,
+        "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+        "setup_ms": 190.551,
+        "total_ms": 217.605
+      },
+      "rgba_sha256": "326d0f58e0c2eb955bb65c182fbd26b903074eca975bd7d3955864f35ac6165a",
+      "version": null
+    },
+    {
+      "captures_ms": [
+        82.253,
+        82.958,
+        87.895,
+        77.635,
+        85.949,
+        80.588,
+        86.67,
+        84.627
+      ],
+      "cold_ms": 195.758,
+      "engine": "Chrome",
+      "memory": {
+        "bytes": 75093368,
+        "processes": [
+          {
+            "phys_footprint": 16090792,
+            "phys_footprint_peak": 24086184,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 20874440,
+            "phys_footprint_peak": 42566856,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 6587472,
+            "phys_footprint_peak": 6603856,
+            "process": "chrome-headless-shell"
+          },
+          {
+            "phys_footprint": 31540664,
+            "phys_footprint_peak": 31606200,
+            "process": "chrome-headless-shell"
+          }
+        ]
+      },
+      "pixels": [
+        1600,
+        900
+      ],
+      "png_bytes": 301124,
+      "prepared": {
+        "navigation_to_png_ms": 97.166,
+        "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+        "setup_ms": 135.602,
+        "total_ms": 232.768
+      },
+      "rgba_sha256": "33408c958445a9523d109d1ff13edad37d49cf0801ffde49a041e2b2b3af1604",
+      "version": null
+    }
+  ]
+}

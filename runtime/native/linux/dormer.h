@@ -1,8 +1,8 @@
 #pragma once
 
-// Linux backend for Blood Native Kit: WebKitGTK browser, GTK windows,
+// Linux backend for Dormer: WebKitGTK browser, GTK windows,
 // libavformat/libavcodec media and cairo PNG encoding behind the same
-// bnk_host_* C boundary the Blood core already calls.
+// dormer_host_* C boundary the Blood core already calls.
 
 #include <gtk/gtk.h>
 #include <stddef.h>
@@ -69,7 +69,7 @@ JVal *Call(const char *domain, const char *name, JVal *args, const char *script)
 void Invoke(const char *domain, const char *name, JVal *args, const char *script, Reply *done);
 void Pump(void);
 int Streaming(void);
-void BNKEnqueue(const char *domain, const char *name, JVal *args, const char *script);
+void DMREnqueue(const char *domain, const char *name, JVal *args, const char *script);
 
 void WebCall(const char *name, JVal *args, const char *script, Reply *done);
 GtkWidget *TabView(const char *key);

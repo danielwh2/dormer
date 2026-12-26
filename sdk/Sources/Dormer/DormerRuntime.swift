@@ -1,7 +1,7 @@
-import CBloodNativeKit
-import Foundation
+import CDormer
+import AppKit
 
-public struct NativeKitError: LocalizedError {
+public struct DormerError: LocalizedError {
     public let tool: String
     public let message: String
     public let code: String
@@ -17,12 +17,12 @@ public struct NativeKitError: LocalizedError {
 
 /// A synchronous bridge to the process-wide Blood runtime. Calls pump AppKit events.
 @MainActor
-public enum NativeKit {
+public enum DormerRuntime {
     private static var active = false
 
     private static func request(_ tool: String, _ arguments: [String: Any]) throws -> Any {
-        func failure(_ message: String) -> NativeKitError {
-            NativeKitError(tool: tool, message: message)
+        func failure(_ message: String) -> DormerError {
+            DormerError(tool: tool, message: message)
         }
         guard !active else { throw failure("Reentrant call on the main thread") }
         guard JSONSerialization.isValidJSONObject(arguments) else { throw failure("Expected JSON arguments") }
@@ -31,7 +31,7 @@ public enum NativeKit {
         let bytes = try JSONSerialization.data(withJSONObject: arguments)
         let count = Array(tool.utf8).withUnsafeBufferPointer { name in
             bytes.withUnsafeBytes { input in
-                bnk_call(name.baseAddress, name.count, input.bindMemory(to: UInt8.self).baseAddress, input.count, nil, 0)
+                dormer_call(name.baseAddress, name.count, input.bindMemory(to: UInt8.self).baseAddress, input.count, nil, 0)
             }
         }
         guard count > 0, let size = Int(exactly: count) else {
@@ -40,19 +40,28 @@ public enum NativeKit {
         // Read the pending response exactly once. Reissuing the command could repeat side effects.
         var data = Data(count: size)
         let read = data.withUnsafeMutableBytes { output in
-            bnk_read(output.bindMemory(to: UInt8.self).baseAddress, size)
+            dormer_read(output.bindMemory(to: UInt8.self).baseAddress, size)
         }
         guard read == count else { throw failure("Response expired") }
         let result = try JSONSerialization.jsonObject(with: data)
         if let body = result as? [String: Any], let message = body["error"] as? String {
-            throw NativeKitError(tool: tool, message: message, code: body["code"] as? String ?? "operation_failed")
+            throw DormerError(tool: tool, message: message, code: body["code"] as? String ?? "operation_failed")
         }
         return result
     }
 
+    /// An embedded Scene view is detached when its owning tab closes.
+    public static func sceneView(tabID: String = "default") throws -> NSView {
+        let address = Array(tabID.utf8).withUnsafeBufferPointer { dormer_scene_view($0.baseAddress, $0.count) }
+        guard let pointer = UnsafeRawPointer(bitPattern: UInt(address)) else {
+            throw DormerError(tool: "sceneView", message: "Expected an open Scene tab on the main thread")
+        }
+        return Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+    }
+
     public static func tools() throws -> [[String: Any]] {
         guard let tools = try request("list", [:]) as? [[String: Any]] else {
-            throw NativeKitError(tool: "list", message: "Invalid catalog")
+            throw DormerError(tool: "list", message: "Invalid catalog")
         }
         return tools
     }
@@ -61,7 +70,7 @@ public enum NativeKit {
     @discardableResult
     public static func call(_ tool: String, _ arguments: [String: Any] = [:]) throws -> [String: Any] {
         guard tool != "list", let result = try request(tool, arguments) as? [String: Any] else {
-            throw NativeKitError(tool: tool, message: "Expected a tool result. Use tools() for the catalog.")
+            throw DormerError(tool: tool, message: "Expected a tool result. Use tools() for the catalog.")
         }
         return result
     }
