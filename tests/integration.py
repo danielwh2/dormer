@@ -151,6 +151,10 @@ def described(server):
     for name in ('../x','x'*100000,'a\x1b[2Jb\x07','preview_act ','--help'):
         done = subprocess.run(['build/dormer',name,'--help'],capture_output=True,text=True,timeout=10)
         assert done.returncode == 2 and not done.stdout and len(done.stderr) < 200 and done.stderr.strip().isprintable(), (name[:20],done)
+    # Each command is a process, so the next one has no tab. The answer stays the same and stderr says what to use.
+    done = subprocess.run(['build/dormer','preview_status','{"tabId":"none"}'],capture_output=True,text=True,timeout=10)
+    assert done.returncode == 1 and json.loads(done.stdout) == dict(code='unknown_tab',error='Unknown tab'), done
+    assert 'dormer session' in done.stderr, done
     lines = ['{"name":"list"}','{"v":2,"cancel":7}','{"v":2,"id":7,"name":"list"}','{"v":2,"cancel":8}','{"name":"list","arguments":{}}']
     replies = [json.loads(line) for line in subprocess.check_output(['build/dormer','session'],input='\n'.join(lines)+'\n',
                                                                     text=True,timeout=20).splitlines()]
