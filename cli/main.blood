@@ -66,6 +66,10 @@ pub fn main() -> u8 {
         let data = if args.len() > 1 { args[1].clone() } else { "{}" }
         let result = if args[0] == "list" { kit.catalog() } else { kit.call(args[0], data) }
         if !print_line(result) { return 1 }
+        // The tab of an earlier command closed with its process, which "Unknown tab" does not say.
+        if result.contains(r#""code":"unknown_tab""#) && (std.json.Cursor.new(result).get_field("error") ?? .None).is_some() {
+            std.sys.Stdio.eprintln("A tab closes when its command ends. To keep it open, send every call to one dormer session or dormer mcp.")
+        }
         if args[0] != "list" && (std.json.Cursor.new(result).get_field("error") ?? .None).is_some() { 1 } else { 0 }
     }
 }
