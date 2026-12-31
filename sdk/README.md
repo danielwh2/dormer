@@ -184,7 +184,7 @@ Pass `locator:"scene-node=<nodeKey>"` to `preview_act` to act on that element an
 
 Pass `target:{"role":"button","name":"Save"}` in place of `locator` to act on the one element whose `scene_query` row has that role and that whole name. No such element answers `operation_failed`, several answer `ambiguous_target`, and nothing is sent either way. Take the name from a full row, because a compact row leaves a container's name to its children. `target` does not combine with `locator`, `x` and `y` or `sceneId`. A target that a focus handler or a scroll renames answers `stale_target`. A WebKit page too large to read whole is refused.
 
-Selectors, text and positions are locators: they describe where to look, and they can find a different element later. Keep them for scripts that run again. A role and name also outlives a reload, and it is refused when two elements fit. Use `scene-node=` and `sceneId` while acting on what an observation showed.
+Selectors, text and positions are locators: they describe where to look, and they can find a different element later. Keep them for scripts that run again. A role and name also outlive a reload, and it is refused when two elements fit. Use `scene-node=` and `sceneId` while acting on what an observation showed.
 
 ### Know how far an action got
 
