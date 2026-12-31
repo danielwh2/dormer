@@ -369,7 +369,6 @@ typedef struct {
 
 typedef struct {
     Tab *tab;
-    char *output;
     Reply *outer;
     JVal *snapshot;
 } SnapshotCtx;
@@ -383,7 +382,6 @@ static void SnapshotImageDone(void *ud, JVal *image) {
         jmerge(ctx->snapshot, image);
         Reply_Send(ctx->outer, ctx->snapshot);
     }
-    g_free(ctx->output);
     g_free(ctx);
 }
 
@@ -446,7 +444,6 @@ static void PerceiveJsDone(void *ud, JVal *js) {
     JVal *nodes = marks ? jget(snapshot, "interactiveElements") : NULL;
     SnapshotCtx *shot = g_new0(SnapshotCtx, 1);
     shot->tab = tab;
-    shot->output = output;
     shot->outer = ctx->reply;
     shot->snapshot = snapshot;
     Capture(tab, output, nodes, Reply_New(SnapshotImageDone, shot), ctx->reply);
